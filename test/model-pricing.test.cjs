@@ -41,6 +41,7 @@ test("a local build of a listed model is priced as that model, and any other loc
     ["custom", "qwen3.8-27b-q3xss", "Qwen3.8 27B", 0.5],
     ["ollama", "qwen3.8:27b", "Qwen3.8 27B", 0.5],
     ["lmstudio", "qwen3.8-max-prime-q4_k_m", "Qwen3.8 Max Prime", 4],
+    ["strata-swift-200k", "swift-1.5-abliterated-iq3_xxs", "Qwen3.8 Flash", 0.15],
   ]) {
     const price = priceFor(provider, model);
     assert.equal(price?.local, true, `${provider}/${model} runs locally`);

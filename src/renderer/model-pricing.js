@@ -75,7 +75,12 @@
   // A local build is named after the model it was made from: qwen3.8-flash-next-iq3_xxs-262k
   // is a Qwen3.8 Flash. The longest listed id the name starts with, at a word break, wins, so
   // qwen3.8-max-prime is not priced as qwen3.8-max.
+  // A local build whose name does not start with the listed model it is priced as.
+  const PRICED_AS = { "swift-1-5-abliterated": "qwen3-8-flash" };
+
   function basePrice(modelId) {
+    const alias = Object.keys(PRICED_AS).find((id) => modelId === id || modelId.startsWith(`${id}-`));
+    if (alias) modelId = PRICED_AS[alias];
     let best = null;
     for (const [name, entries] of Object.entries(PRICES)) {
       for (const [id, price] of Object.entries(entries)) {
