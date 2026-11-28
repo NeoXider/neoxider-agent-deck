@@ -11,6 +11,18 @@ This backlog records planned work only. Items are not part of the current releas
 - Fix: take both numbers from the provider. `before` = input + cacheRead + cacheWrite of the last `assistant/message` before the checkpoint; `after` = the same sum on the first `assistant/message` after it. Show `Context 732k → 56k`. Until that first reply arrives, show only the fragment label or `Context 732k → …`; never subtract a heuristic count from a provider count.
 - Acceptance: a test built from the numbers above (732,128 → 56,277) gives that label; a compaction without a later reply keeps the fragment label; the divider updates in place when the reply lands (extend `scripts/compaction-smoke.cjs`); the live context meter is unchanged.
 
+## Model picker: favourites and recent models (open)
+
+- Request (owner, 2026-11-28): the model picker should have a Favourites group (star a model, unstar it) and an extra Recent group with the last used models, above the provider groups.
+- Why: the picker lists every provider and model; switching back and forth between the same few models means searching or scrolling each time.
+- Acceptance: starring persists across restarts (preferences file, atomic write like the other settings); Recent holds the last N distinct models actually selected, newest first, without duplicating a favourite inside Recent; both groups follow the search filter and keyboard navigation; a removed or unavailable model is hidden rather than shown as a broken row.
+
+## Composer: paste long text as a collapsed block (open)
+
+- Request (owner, 2026-11-28): pasted text should land like in OpenCode, as a compact chip such as `[Pasted 120 lines]` instead of a wall of text in the input.
+- Why: a long paste (logs, stack traces, diffs) fills the composer, hides what was typed around it and makes editing the message hard.
+- Acceptance: a paste above a threshold (for example more than 10 lines or 2,000 characters) becomes a chip with the line count; the chip can be expanded, edited or removed; the full text is sent to the agent unchanged and the transcript shows it in full; short pastes stay inline; the queue Edit flow and Reuse keep the full text.
+
 ## Shipped in 1.3.3
 
 - Image previews and full-size images work on DSH 0.2.2: every attachment read sends the whole durable reference, with the id-only shape kept for 0.2.1; pinned by test/attachment-reference.test.cjs and the queued-attachments smoke.
