@@ -2,6 +2,15 @@
 
 This backlog records planned work only. Items are not part of the current release until their acceptance checks pass.
 
+## Compaction divider shows a wrong "after" size (open)
+
+- Symptom (2026-11-28): `/compact` in a Claude Sonnet 5.5 chat showed `Context ≈ 732k → 352k` ("Compacted 1015 history items (~384299 tokens)"). The session journal holds the provider's own usage: the last request before the compaction was 732,128 tokens, the first request after it 56,277 (the next one 56,576). The real context fell to ~56k; the divider claimed 352k, so a working compaction looked like a failed one.
+- Why: the tracker in `src/context-compaction.cjs` (still in HEAD and in the shipped build) takes `beforeTokens` from the last provider usage sample (real tokens, 732,128) and computes `afterTokens = before − shadowedTokenCount + summary estimate`. `shadowedTokenCount` is Harness's heuristic price of the replaced range (384,299 here), which on this chat runs 1.5–1.8× below the provider's count (the real removed amount was ~676k). 732,128 − 384,299 + ~4.2k summary ≈ 352k. The divider subtracts a heuristic count from a provider count, so the result matches neither.
+- Impact: nobody can tell from the chat whether a compaction worked, and compaction thresholds were tuned against numbers that were wrong. The same mixed-unit class was first noted on 2026-11-20 (see `~/.dsh/AGENTS.md`); the Deck side of it was never shipped.
+- State of the working tree: uncommitted changes drop `src/context-compaction.cjs` and label the divider `Fragment` with only the replaced fragment → summary size (`src/history-model.cjs`, `countScope: "fragment"`). That is honest, but it never shows how large the context really is.
+- Fix: take both numbers from the provider. `before` = input + cacheRead + cacheWrite of the last `assistant/message` before the checkpoint; `after` = the same sum on the first `assistant/message` after it. Show `Context 732k → 56k`. Until that first reply arrives, show only the fragment label or `Context 732k → …`; never subtract a heuristic count from a provider count.
+- Acceptance: a test built from the numbers above (732,128 → 56,277) gives that label; a compaction without a later reply keeps the fragment label; the divider updates in place when the reply lands (extend `scripts/compaction-smoke.cjs`); the live context meter is unchanged.
+
 ## Shipped in 1.3.3
 
 - Image previews and full-size images work on DSH 0.2.2: every attachment read sends the whole durable reference, with the id-only shape kept for 0.2.1; pinned by test/attachment-reference.test.cjs and the queued-attachments smoke.
