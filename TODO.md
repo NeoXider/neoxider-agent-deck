@@ -23,6 +23,13 @@ This backlog records planned work only. Items are not part of the current releas
 - Why: a long paste (logs, stack traces, diffs) fills the composer, hides what was typed around it and makes editing the message hard.
 - Acceptance: a paste above a threshold (for example more than 10 lines or 2,000 characters) becomes a chip with the line count; the chip can be expanded, edited or removed; the full text is sent to the agent unchanged and the transcript shows it in full; short pastes stay inline; the queue Edit flow and Reuse keep the full text.
 
+## Chat cost is repriced at the current model when the model changes (bug, open)
+
+- Symptom (2026-11-28): a long chat run on Claude Sonnet 5.5 showed `~$64.43`; after switching the same chat to Claude Opus 5.5 the header jumped to `~$118.13` within a few steps. The earlier Sonnet requests were not re-run, yet their cost changed.
+- Why: `sessionSpend` in `src/renderer/model-pricing.js` takes the price of `modelSelection.lastUsed` (or `next`) and multiplies the whole session `tokenUsage` total by it. The total has no per-model split, so every token the chat ever used is priced at the model selected now. Switching to a dearer model inflates the past, switching to a cheaper one (or a free or local model) hides it. Subagents are already priced per model in `treeSpend`; the chat's own tokens are not.
+- Fix: price each provider request at the model that served it. Every `assistant/message` in the session log carries its own `usage` and `source` (provider and model); sum `usageSpend(usage, priceFor(provider, model))` per request, or keep a per-model running total that a model change never revises. Fall back to the current flat total only for old histories without per-request usage, and mark that figure as approximate.
+- Acceptance: a test with a history of N requests on model A followed by M on model B gives A-price x A-tokens + B-price x B-tokens; switching the model without sending anything leaves the shown cost unchanged; a free or local model added later adds 0 and does not zero the earlier spend; the tooltip breakdown lists the models used.
+
 ## Shipped in 1.3.3
 
 - Image previews and full-size images work on DSH 0.2.2: every attachment read sends the whole durable reference, with the id-only shape kept for 0.2.1; pinned by test/attachment-reference.test.cjs and the queued-attachments smoke.
