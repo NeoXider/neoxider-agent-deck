@@ -1,6 +1,5 @@
 const { createHash } = require("node:crypto");
 const { resultCallId, toMillis } = require("./session-activity.cjs");
-const { createCompactionContextTracker } = require("./context-compaction.cjs");
 const { turnOutcome } = require("./turn-outcome.cjs");
 const { attachmentReferenceFields } = require("./attachment-reference.cjs");
 
@@ -304,7 +303,7 @@ function isCompactionCheckpoint(source) {
   return source?.kind === "compact-checkpoint" || (source?.kind === "plugin" && source.plugin === "compact");
 }
 
-function compactionMessage(event, previousEvent, contextCounts) {
+function compactionMessage(event, previousEvent) {
   const source = event.data?.source;
   if (event.type !== "user/message" || !isCompactionCheckpoint(source)) return null;
   // Harness lands a checkpoint immediately after its summary. Only that matched
@@ -320,29 +319,92 @@ function compactionMessage(event, previousEvent, contextCounts) {
   // provider counts or as the entire context (the retained tail is not replaced).
   const summaryTokens = Array.isArray(blocks) && blocks.every((block) => block?.type === "text" && typeof block.text === "string")
     ? 4 + blocks.reduce((sum, block) => sum + 4 + Math.ceil(block.text.length / 4), 0) : null;
-  const fullContext = Boolean(summary && contextCounts);
-  const beforeTokens = fullContext ? contextCounts.beforeTokens : replacedTokens;
-  const afterTokens = fullContext ? contextCounts.afterTokens : summaryTokens;
+  // A provider sample prices a different prompt and cannot be combined with the
+  // fixed-density shadow price. Until the provider prices the prompt after the
+  // checkpoint (withProviderContext), history can only price the fragment.
+  const beforeTokens = replacedTokens;
+  const afterTokens = summaryTokens;
   return {
     role: "compaction",
     text: beforeTokens !== null && afterTokens !== null
-      ? `Context compacted: approximately ${beforeTokens} → ${afterTokens} tokens (${fullContext ? "full context" : "replaced fragment only"})`
+      ? `Context compacted: approximately ${beforeTokens} → ${afterTokens} tokens (replaced fragment only)`
       : "Context compacted",
     beforeTokens,
     afterTokens: beforeTokens === null ? null : afterTokens,
     estimated: true,
-    countScope: fullContext ? "context" : "fragment",
+    countScope: "fragment",
     compactionId: typeof source.compactionId === "string" ? source.compactionId : null,
     time: event.time,
     seq: event.seq,
   };
 }
 
+// The prompt size the provider itself reported for one request: what it read fresh,
+// from its cache, and what it wrote to its cache. Null when any part is missing.
+function providerPromptTokens(event) {
+  if (event?.type !== "assistant/message") return null;
+  const usage = event.data?.usage;
+  const fields = [usage?.inputTokens, usage?.cacheReadTokens ?? 0, usage?.cacheWriteTokens ?? 0];
+  return fields.every((value) => Number.isSafeInteger(value) && value >= 0) ? fields.reduce((sum, value) => sum + value, 0) : null;
+}
+
+// Both sides of a compaction in the provider's own units: the last request before the
+// checkpoint and the first one after it. Subtracting Harness's heuristic price of the
+// replaced range from a provider count gave neither (732k - 384k heuristic = "352k" for a
+// context that really fell to 56k).
+function withProviderContext(marker, beforeTokens, afterTokens) {
+  return {
+    ...marker,
+    text: `Context compacted: ${beforeTokens} → ${afterTokens} tokens (provider-reported prompt size)`,
+    beforeTokens,
+    afterTokens,
+    estimated: false,
+    countScope: "context",
+  };
+}
+
+// What each model route spent in the loaded part of a chat's log, for its cost (the
+// renderer's spend-ledger.js). A request runs on the route of the latest request/header;
+// every assistant/message carries the provider's own usage for its request. Usage before the
+// first header in the window has no known route (the header lies in an unloaded page) and is
+// reported apart. `complete` says the window starts at the chat's beginning.
+function usageByRoute(entries, { complete = false } = {}) {
+  const zero = () => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+  const routes = new Map();
+  const unknown = zero();
+  let current = null;
+  let firstRoute = null;
+  let firstHeaderReason = null;
+  const valid = (value) => Number.isSafeInteger(value) && value >= 0;
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    const event = entry?.event;
+    if (event?.type === "request/header") {
+      const config = event.data?.header?.config;
+      if (typeof config?.provider === "string" && typeof config?.model === "string" && config.model) {
+        current = { provider: config.provider, model: config.model };
+        if (!firstRoute) { firstRoute = current; firstHeaderReason = typeof event.data?.reason === "string" ? event.data.reason : null; }
+      }
+      continue;
+    }
+    if (event?.type !== "assistant/message") continue;
+    const usage = event.data?.usage;
+    const tokens = { input: usage?.inputTokens, output: usage?.outputTokens, cacheRead: usage?.cacheReadTokens ?? 0, cacheWrite: usage?.cacheWriteTokens ?? 0 };
+    if (!Object.values(tokens).every(valid)) continue;
+    let target = unknown;
+    if (current) {
+      const key = `${current.provider}\u0000${current.model}`;
+      if (!routes.has(key)) routes.set(key, { provider: current.provider, model: current.model, tokens: zero() });
+      target = routes.get(key).tokens;
+    }
+    for (const bucket of Object.keys(tokens)) target[bucket] += tokens[bucket];
+  }
+  return { routes: [...routes.values()], unknown, complete: Boolean(complete), firstRoute, firstHeaderReason };
+}
+
 function messagesFromHistory(entries) {
   if (!Array.isArray(entries)) return [];
   const boundedEntries = boundedHistoryEntries(entries);
   const messages = [];
-  const trackContext = createCompactionContextTracker();
   const hiddenCommandIds = new Set(boundedEntries
     .map((entry) => entry?.event)
     .filter((event) => event?.type === "command/run"
@@ -350,13 +412,26 @@ function messagesFromHistory(entries) {
       && String(event.data?.args || "").trim() === "danger-full-access")
     .map((event) => String(event.data.commandId || ""))
     .filter(Boolean));
+  // The provider's prompt size on the latest request, and a compaction still waiting for
+  // the first request after it to be priced.
+  let lastPromptTokens = null;
+  let pendingCompaction = null;
   for (const [index, entry] of boundedEntries.entries()) {
     const event = entry && entry.event;
-    const contextCounts = trackContext(event);
     if (!event || !event.data) continue;
+    const promptTokens = providerPromptTokens(event);
+    if (promptTokens !== null) {
+      if (pendingCompaction) {
+        messages[pendingCompaction.index] = withProviderContext(messages[pendingCompaction.index], pendingCompaction.beforeTokens, promptTokens);
+        pendingCompaction = null;
+      }
+      lastPromptTokens = promptTokens;
+    }
     if (event.type === "user/message") {
-      const compaction = compactionMessage(event, boundedEntries[index - 1]?.event, contextCounts);
+      const compaction = compactionMessage(event, boundedEntries[index - 1]?.event);
       if (compaction) {
+        pendingCompaction = lastPromptTokens === null ? null : { index: messages.length, beforeTokens: lastPromptTokens };
+        lastPromptTokens = null;
         messages.push(compaction);
         continue;
       }
@@ -404,5 +479,6 @@ module.exports = {
   titleFromSession,
   toolMessagesFromHistory,
   toolResultFromBlocks,
+  usageByRoute,
   userContentFromBlocks,
 };

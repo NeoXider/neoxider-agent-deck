@@ -141,9 +141,42 @@
     return { tokens, cost, total };
   }
 
-  function sessionSpend(session) {
+  // Each model's tokens at that model's price (spend-ledger.js keeps the split). A route with
+  // no list price adds nothing and is named in `unpriced`; a local or free route adds 0 and
+  // never zeroes what the paid ones spent.
+  function breakdownSpend(rows, lastUsed = null) {
+    const models = [];
+    const unpriced = [];
+    const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+    const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+    for (const row of rows) {
+      const price = priceFor(row?.provider, row?.model);
+      const spend = price ? usageSpend(row?.tokens, price) : null;
+      if (!spend) { unpriced.push(String(row?.model || "")); continue; }
+      for (const bucket of Object.keys(tokens)) { tokens[bucket] += spend.tokens[bucket]; cost[bucket] += spend.cost[bucket]; }
+      models.push({
+        provider: price.provider, model: price.model, requestedModel: String(row.model || ""), tokens: spend.tokens, cost: spend.cost, total: spend.total,
+        approximate: Boolean(row.approximate), ...(price.local ? { local: true } : {}), ...(price.listModel ? { listModel: price.listModel } : {}), ...(price.free ? { free: true } : {}),
+      });
+    }
+    if (!models.length) return null;
+    const total = models.reduce((sum, model) => sum + model.total, 0);
+    const latest = models.find((model) => normalizeModelId(model.requestedModel) === normalizeModelId(lastUsed?.model)) || models.at(-1);
+    return {
+      tokens, cost, total, provider: latest.provider, model: latest.model, requestedModel: latest.requestedModel,
+      models, ...(unpriced.length ? { unpriced } : {}), ...(models.some((model) => model.approximate) ? { approximate: true } : {}),
+      ...(latest.listModel && models.length === 1 ? { listModel: latest.listModel, local: true } : {}),
+      ...(models.every((model) => model.free) ? { free: true } : {}),
+    };
+  }
+
+  function sessionSpend(session, breakdown = null) {
     const values = session?.projections?.values;
     const lastUsed = values?.modelSelection?.lastUsed || values?.modelSelection?.next || null;
+    if (Array.isArray(breakdown) && breakdown.length) {
+      const split = breakdownSpend(breakdown, lastUsed);
+      if (split) return split;
+    }
     const price = priceFor(lastUsed?.provider, lastUsed?.model);
     if (!price) return null;
     const spend = usageSpend(values?.tokenUsage, price);
@@ -157,8 +190,8 @@
   // A chat and what its subagents spent, each subagent at its own model's list price.
   // `session.subagentUsage` is HarnessApi's list of every descendant's model and token totals;
   // Harness counts a chat's tokens from its own log only, so they are not in its tokenUsage.
-  function treeSpend(session) {
-    const own = sessionSpend(session);
+  function treeSpend(session, breakdown = null) {
+    const own = sessionSpend(session, breakdown);
     const usage = Array.isArray(session?.subagentUsage) ? session.subagentUsage : [];
     let total = 0;
     let priced = 0;
@@ -187,5 +220,5 @@
     return String(amount).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   }
 
-  return { PRICES, normalizeModelId, normalizeProvider, isLocalModel, basePrice, priceFor, countersFrom, usageSpend, sessionSpend, treeSpend, formatUsd, groupDigits };
+  return { PRICES, normalizeModelId, normalizeProvider, isLocalModel, basePrice, priceFor, countersFrom, usageSpend, breakdownSpend, sessionSpend, treeSpend, formatUsd, groupDigits };
 }));

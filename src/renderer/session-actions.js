@@ -132,44 +132,84 @@ function openSessionMenu(sessionId, anchor, { at = null, confirmDelete = false }
   if (!session) return;
   const title = session.title || "New session";
   openFloatingMenu(anchor, (menu, place) => {
+    const working = Boolean(session.running) || sessionAgentState(session) === "working";
     const showActions = () => {
       menu.replaceChildren();
-      menu.classList.remove("confirming");
+      menu.classList.remove("confirming", "renaming");
       const pinned = isSessionPinned(sessionId);
       menu.append(
         menuItem("pin", pinned ? "Unpin" : "Pin to top", () => { closeFloatingMenu(); togglePinnedSession(sessionId).catch(() => {}); }),
+        menuItem("edit", "Rename", showRename),
         menuItem("open", "Open in Harness", () => { closeFloatingMenu(); window.widget.openHarnessSession(sessionId).catch(showError); }),
-        menuItem("trash", "Delete chat", showConfirm, { danger: true }),
+        // A working chat cannot be archived without stopping it, so Archive asks first then.
+        menuItem("archive", "Archive", () => {
+          if (working) showConfirm("archive");
+          else { closeFloatingMenu(); deleteSession(sessionId, { verb: "archive" }).catch(() => {}); }
+        }),
+        menuItem("trash", "Delete chat", () => showConfirm("delete"), { danger: true }),
       );
       place();
     };
-    const showConfirm = () => {
+    const showRename = () => {
       menu.replaceChildren();
+      menu.classList.remove("confirming");
+      menu.classList.add("renaming");
+      const heading = Object.assign(document.createElement("b"), { className: "floating-menu-title", textContent: "Rename chat" });
+      const input = Object.assign(document.createElement("input"), { type: "text", className: "floating-menu-input", value: session.title || "", maxLength: 200, placeholder: "Chat title" });
+      input.setAttribute("aria-label", "Chat title");
+      const actions = document.createElement("div");
+      actions.className = "floating-menu-actions";
+      const cancel = Object.assign(document.createElement("button"), { type: "button", textContent: "Cancel" });
+      const save = Object.assign(document.createElement("button"), { type: "button", className: "primary", textContent: "Rename" });
+      const submit = () => {
+        const next = input.value.replace(/\s+/g, " ").trim();
+        if (!next) { input.focus(); return; }
+        closeFloatingMenu();
+        if (next !== (session.title || "")) renameSession(sessionId, next).catch(() => {});
+      };
+      cancel.addEventListener("click", (event) => { event.stopPropagation(); showActions(); });
+      save.addEventListener("click", (event) => { event.stopPropagation(); submit(); });
+      input.addEventListener("keydown", (event) => {
+        event.stopPropagation();
+        if (event.key === "Enter") { event.preventDefault(); submit(); }
+        else if (event.key === "Escape") { event.preventDefault(); closeFloatingMenu({ restoreFocus: true }); }
+      });
+      input.addEventListener("click", (event) => event.stopPropagation());
+      actions.append(cancel, save);
+      menu.append(heading, input, actions);
+      place();
+      input.focus({ preventScroll: true });
+      input.select();
+    };
+    const showConfirm = (kind = "delete") => {
+      menu.replaceChildren();
+      menu.classList.remove("renaming");
       menu.classList.add("confirming");
-      const working = Boolean(session.running) || sessionAgentState(session) === "working";
-      const heading = Object.assign(document.createElement("b"), { className: "floating-menu-title", textContent: `Delete “${compactText(title, 34)}”?` });
+      const archiving = kind === "archive";
+      const verb = archiving ? "archive" : "delete";
+      const heading = Object.assign(document.createElement("b"), { className: "floating-menu-title", textContent: `${archiving ? "Archive" : "Delete"} \u201c${compactText(title, 34)}\u201d?` });
       const text = Object.assign(document.createElement("small"), {
         className: "floating-menu-text",
         textContent: working
-          ? "It is working right now: deleting stops it first. It goes to Harness's archive, and Undo brings it back."
+          ? `It is working right now: ${archiving ? "archiving" : "deleting"} stops it first. It goes to Harness's archive, and Undo brings it back.`
           : "It goes to Harness's archive, like Delete in DSH. Undo brings it back.",
       });
       const actions = document.createElement("div");
       actions.className = "floating-menu-actions";
       const cancel = Object.assign(document.createElement("button"), { type: "button", textContent: "Cancel" });
       cancel.addEventListener("click", (event) => { event.stopPropagation(); if (confirmDelete) closeFloatingMenu({ restoreFocus: true }); else showActions(); });
-      const remove = Object.assign(document.createElement("button"), { type: "button", className: "danger", textContent: working ? "Stop and delete" : "Delete" });
+      const remove = Object.assign(document.createElement("button"), { type: "button", className: "danger", textContent: working ? `Stop and ${verb}` : (archiving ? "Archive" : "Delete") });
       remove.addEventListener("click", (event) => {
         event.stopPropagation();
         closeFloatingMenu();
-        deleteSession(sessionId, { stopActivity: working }).catch(() => {});
+        deleteSession(sessionId, { stopActivity: working, verb }).catch(() => {});
       });
       actions.append(cancel, remove);
       menu.append(heading, text, actions);
       place();
       remove.focus({ preventScroll: true });
     };
-    if (confirmDelete) showConfirm(); else showActions();
+    if (confirmDelete) showConfirm("delete"); else showActions();
   }, { at, label: `${title} actions` });
 }
 
@@ -215,7 +255,9 @@ function syncSessionCardActions(card, session) {
 
 // --- Delete, undo, pin -----------------------------------------------------------------
 
-async function deleteSession(sessionId, { stopActivity = false } = {}) {
+async function deleteSession(sessionId, { stopActivity = false, verb = "delete" } = {}) {
+  const done = verb === "archive" ? "Archived" : "Deleted";
+  const refused = verb === "archive" ? "Not archived" : "Not deleted";
   const session = sessionById(sessionId);
   const title = compactText(session?.title || "Chat", 30);
   const wasSelected = state.selectedSessionId === sessionId;
@@ -230,13 +272,13 @@ async function deleteSession(sessionId, { stopActivity = false } = {}) {
   }
   try {
     await window.widget.archiveSession(sessionId, { stopActivity });
-    showActionToast(`Deleted “${title}”`, { icon: "trash", duration: 8000, action: { label: "Undo", run: () => restoreSession(sessionId, title) } });
+    showActionToast(`${done} “${title}”`, { icon: verb === "archive" ? "archive" : "trash", duration: 8000, action: { label: "Undo", run: () => restoreSession(sessionId, title) } });
     await refresh({ afterCurrent: true });
   } catch (error) {
     const message = String(error?.message || error || "");
     showActionToast(/session-active|active/i.test(message) && !stopActivity
-      ? "Not deleted: it is still working. Use Stop and delete."
-      : `Not deleted: ${compactText(message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ""), 70)}`, { kind: "error", icon: "alert", duration: 4200 });
+      ? `${refused}: it is still working. Use Stop and ${verb}.`
+      : `${refused}: ${compactText(message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ""), 70)}`, { kind: "error", icon: "alert", duration: 4200 });
   } finally {
     deletingSessionIds.delete(sessionId);
     state.sessionListSignature = "";
@@ -251,6 +293,30 @@ async function restoreSession(sessionId, title = "Chat") {
     showActionToast(`Restored “${title}”`, { icon: "reuse" });
   } catch (error) {
     showActionToast(`Not restored: ${compactText(String(error?.message || error), 70)}`, { kind: "error", icon: "alert", duration: 4200 });
+  }
+}
+
+// The new title shows at once; a refusal from Harness puts the old one back and says why.
+async function renameSession(sessionId, title) {
+  const session = sessionById(sessionId);
+  const previous = session?.title || "";
+  const show = (value) => {
+    if (session) session.title = value;
+    state.sessionListSignature = "";
+    state.compactSessionSignature = "";
+    renderSessions();
+    syncCompactStatus();
+    if (state.selectedSessionId === sessionId) globalThis.renderHeaderTitle?.();
+  };
+  show(title);
+  try {
+    const result = await window.widget.renameSession(sessionId, title);
+    if (result?.title && result.title !== title) show(result.title);
+    showActionToast("Renamed", { icon: "edit" });
+    await refresh({ afterCurrent: true });
+  } catch (error) {
+    show(previous);
+    showActionToast(`Not renamed: ${compactText(String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, ""), 70)}`, { kind: "error", icon: "alert", duration: 4200 });
   }
 }
 

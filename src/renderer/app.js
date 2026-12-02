@@ -56,7 +56,10 @@ const state = {
   lastThought: null,
   currentMode: "agent",
   agentModesBySessionId: new Map(),
-  unread: 0,
+  // Agents that stopped (finished or failed) while the widget was folded, not seen since. The
+  // Edge and avatar badge counts agents, not notifications: one chat finishing ten turns in a
+  // row is still one agent waiting, and an agent that starts again is no longer stopped.
+  stoppedSessionIds: new Set(),
   dashboardInitialized: false,
   runningSessionIds: new Set(),
   sessionSnapshotsById: new Map(),
@@ -1048,10 +1051,21 @@ function avatarModeForActivity(activity) {
 }
 
 function renderNotifications() {
+  const count = state.stoppedSessionIds.size;
   document.querySelectorAll("[data-notification]").forEach((badge) => {
-    badge.textContent = state.unread > 99 ? "99+" : String(state.unread);
-    badge.classList.toggle("visible", state.unread > 0);
+    const text = count > 99 ? "99+" : String(count);
+    if (badge.textContent !== text) badge.textContent = text;
+    badge.classList.toggle("visible", count > 0);
+    badge.title = count === 1 ? "1 agent stopped" : `${count} agents stopped`;
   });
+}
+
+function noteStoppedSession(sessionId) {
+  if (state.windowMode === "full") return;
+  const key = sessionId || `unknown:${Date.now()}`;
+  if (state.stoppedSessionIds.has(key)) return;
+  state.stoppedSessionIds.add(key);
+  renderNotifications();
 }
 
 function clearCompletionSignal() {
@@ -1119,6 +1133,7 @@ function signalSessionError(session, label = "model error", text = "The current 
     startCompactNotificationTimer(COMPACT_NOTIFICATION_MS.error);
   }
   syncUnacknowledgedErrors();
+  noteStoppedSession(sessionId);
   if (chatVisual && sessionId) chatVisual.noteCompletion(sessionId, "error");
   if (state.windowMode !== "full" || visibleInFull) {
     setAvatar("error", label);
@@ -1149,8 +1164,7 @@ function notifyCompletion(session) {
   setActivity({ active: true, kind: "done", label: "Done", text: "Agent finished the current task." });
   if (state.windowMode !== "full") {
     state.compactReplySessionId = session?.sessionId || state.compactReplySessionId;
-    state.unread += 1;
-    renderNotifications();
+    noteStoppedSession(session?.sessionId);
     showCompactNotification({
       kind: "notification",
       sessionId: session?.sessionId || null,
@@ -1439,7 +1453,7 @@ function applyWindowMode(mode) {
     for (const sessionId of [...state.unacknowledgedErrorSessionIds]) acknowledgeSessionError(sessionId);
     acknowledgeSessionError(state.selectedSessionId);
     clearAcknowledgedErrorPresentation();
-    state.unread = 0;
+    state.stoppedSessionIds.clear();
     renderNotifications();
   } else if (state.compactErrorUnread && !state.harnessOffline && !state.runningSessionIds.has(state.selectedSessionId)) {
     // A chat that is working right now outranks an older failure elsewhere: collapsing
@@ -1828,13 +1842,36 @@ function formatTokens(value) {
   return String(Math.round(value));
 }
 
-// The Harness reports tokens and never money, so a session's spend is derived here from
-// its own totals and the model that last ran, at the catalog's list prices.
+// The Harness reports tokens and never money, so a session's spend is derived here, each
+// model's tokens at that model's list price (spend-ledger.js keeps the split per chat).
+const spendLedger = (() => {
+  let storage = null;
+  try { storage = globalThis.localStorage || null; } catch {}
+  try { return globalThis.spendLedger?.createSpendLedger({ storage }) || null; } catch { return null; }
+})();
+
+function spendLedgerBreakdown(session) {
+  try { return spendLedger?.breakdown(session?.sessionId) || null; } catch { return null; }
+}
+
+function observeSpend(sessions) {
+  if (!spendLedger || !Array.isArray(sessions)) return;
+  for (const session of sessions) {
+    try { spendLedger.observe(session?.sessionId, session); } catch {}
+  }
+}
+
+function noteHistoryUsage(sessionId, view) {
+  if (!spendLedger || !sessionId || !view?.usage) return;
+  const session = state.dashboard?.sessions?.find((item) => item.sessionId === sessionId);
+  try { spendLedger.applyHistory(sessionId, view.usage, session); } catch {}
+}
+
 function sessionSpend(session) {
   const pricing = globalThis.modelPricing;
   if (!pricing || !session) return null;
   try {
-    return pricing.sessionSpend(session);
+    return pricing.sessionSpend(session, spendLedgerBreakdown(session));
   } catch {
     return null;
   }
@@ -1846,7 +1883,7 @@ function sessionTreeSpend(session) {
   const pricing = globalThis.modelPricing;
   if (!pricing?.treeSpend || !session) return null;
   try {
-    return pricing.treeSpend(session);
+    return pricing.treeSpend(session, spendLedgerBreakdown(session));
   } catch {
     return null;
   }
@@ -1875,6 +1912,12 @@ function spendBreakdown(spend) {
   if (!spend || !pricing) return "";
   const { tokens, cost } = spend;
   const count = pricing.groupDigits;
+  // More than one model, or a part priced at a guessed model: name each model and its share.
+  if (Array.isArray(spend.models) && (spend.models.length > 1 || spend.approximate)) {
+    const rows = spend.models.map((model) => `${model.requestedModel || model.model}${model.approximate ? " (earlier usage, model assumed)" : ""} ~${pricing.formatUsd(model.total)} · ${count(model.tokens.input + model.tokens.output + model.tokens.cacheRead + model.tokens.cacheWrite)} tokens`);
+    if (spend.unpriced?.length) rows.push(`no list price: ${[...new Set(spend.unpriced)].join(", ")}`);
+    return `Each model at its own list price · ${rows.join(" · ")}`;
+  }
   if (spend.free) return `${spend.requestedModel || spend.model} runs locally: no per-token price · input ${count(tokens.input)} · output ${count(tokens.output)}`;
   return [
     spend.listModel ? `${spend.requestedModel} runs locally, priced as ${spend.listModel} at list prices` : `${spend.requestedModel || spend.model} at list prices`,
@@ -4415,8 +4458,8 @@ function transcriptAwaitingHistory() {
   return Boolean(state.selectedSessionId) && state.historyPendingSessionId === state.selectedSessionId;
 }
 
-function createContextCompactionDivider(message) {
-  const divider = document.createElement("div");
+function createContextCompactionDivider(message, divider = document.createElement("div")) {
+  divider.replaceChildren();
   divider.className = "context-compaction";
   divider.setAttribute("role", "separator");
   const label = document.createElement("span");
@@ -4427,7 +4470,7 @@ function createContextCompactionDivider(message) {
     ? `${fullContext ? "Context" : "Fragment"} ${message.estimated ? "≈ " : ""}${formatTokens(message.beforeTokens)} → ${formatTokens(message.afterTokens)}`
     : "Context compacted";
   const description = hasCounts
-    ? `Context compacted · ${message.beforeTokens.toLocaleString()} → ${message.afterTokens.toLocaleString()} tokens · ${fullContext ? "Estimated full context, including retained messages and prompt overhead" : "Replaced fragment → summary only. Full context counts unavailable in this history"}`
+    ? `Context compacted · ${message.beforeTokens.toLocaleString()} → ${message.afterTokens.toLocaleString()} tokens · ${fullContext ? (message.estimated ? "Estimated full context, including retained messages and prompt overhead" : "Prompt size the provider reported on the last request before and the first request after") : "Replaced fragment → summary only. The full context shows once the provider answers after the compaction"}`
     : "Context compacted · Token counts unavailable in this history";
   divider.title = description;
   divider.setAttribute("aria-label", description);
@@ -6190,6 +6233,10 @@ function renderMessages(messages) {
     let node;
     if (cached && cached.signature === block.signature) {
       node = cached.node;
+    } else if (cached && block.message?.role === "compaction" && cached.node.classList?.contains("context-compaction")) {
+      // The first reply after a compaction prices the whole prompt: the divider keeps its
+      // place and only its numbers change.
+      node = createContextCompactionDivider(block.message, cached.node);
     } else if (!cached && liveBubble && liveText && block.message?.role === "assistant" && (block.message.text || "").trim() === liveText) {
       // The bubble that streamed this answer becomes the answer: the same node, so text
       // that has been on screen for a minute does not vanish and slide back in.
@@ -6419,6 +6466,7 @@ function prefetchSessionView(sessionId) {
   if (known && Date.now() - known.at < 20_000 && Object.is(known.updatedAt, session?.updatedAt)) return;
   sessionPrefetchInFlight = true;
   Promise.resolve(window.widget.history(sessionId)).then((view) => {
+    noteHistoryUsage(sessionId, view);
     if (sessionId === state.selectedSessionId || !Array.isArray(view?.messages)) return;
     rememberSessionView(sessionId, { messages: view.messages, revision: view.revision, hasOlder: Boolean(view.hasOlder), updatedAt: session?.updatedAt });
   }).catch(() => {}).finally(() => { sessionPrefetchInFlight = false; });
@@ -6445,6 +6493,7 @@ async function loadOlderHistory() {
   renderMessages(before);
   try {
     const view = await window.widget.history(sessionId, { older: true });
+    noteHistoryUsage(sessionId, view);
     if (sessionId !== state.selectedSessionId || state.historyLoadedSessionId !== sessionId || !Array.isArray(view?.messages)) return "superseded";
     // A refresh that left before this page landed would answer without it.
     state.historyRequestSequence += 1;
@@ -6572,6 +6621,7 @@ async function refreshHistory({ priority = false, force = false } = {}) {
   try {
     const revision = state.historyLoadedSessionId === sessionId ? state.historyLoadedRevision : null;
     const view = await window.widget.history(sessionId, revision === null ? undefined : { revision });
+    noteHistoryUsage(sessionId, view);
     if (requestSequence !== state.historyRequestSequence || sessionId !== state.selectedSessionId) return "superseded";
     if (!force && state.historyLoadedSessionId === sessionId && Array.isArray(view.messages)
         && historyWouldRegress(state.currentMessages, view.messages)) return "stale";
@@ -7119,11 +7169,14 @@ function detectCompletedSessions(nextSessions) {
     for (const sessionId of [...set]) if (!keep(sessionId)) set.delete(sessionId);
   }
   for (const sessionId of [...state.cancelPendingSince.keys()]) if (!state.cancelPendingSessionIds.has(sessionId)) state.cancelPendingSince.delete(sessionId);
+  let restarted = false;
   for (const sessionId of currentRunning) {
     state.completedSignalSessionIds.delete(sessionId);
     state.errorSignalSessionIds.delete(sessionId);
     state.unacknowledgedErrorSessionIds.delete(sessionId);
+    restarted = state.stoppedSessionIds.delete(sessionId) || restarted;
   }
+  if (restarted) renderNotifications();
   syncUnacknowledgedErrors();
   if (state.dashboardInitialized) {
     for (const sessionId of state.runningSessionIds) {
@@ -7221,6 +7274,7 @@ async function performRefresh() {
     if (state.harnessOffline) invalidateDisconnectedStreams(liveRevisionsAtRequest);
     document.body.classList.toggle("harness-offline", state.harnessOffline);
     state.dashboard = dashboard;
+    if (dashboard.harness) observeSpend(dashboard.sessions);
     if (Array.isArray(dashboard.workspaces)) {
       state.workspaces = dashboard.workspaces;
       state.workspacesLoaded = true;

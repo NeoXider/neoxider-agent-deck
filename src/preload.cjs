@@ -56,6 +56,7 @@ contextBridge.exposeInMainWorld("widget", {
   openDshDesktop: () => ipcRenderer.invoke("open-dsh-desktop"),
   archiveSession: (sessionId, options) => ipcRenderer.invoke("archive-session", sessionId, options),
   unarchiveSession: (sessionId) => ipcRenderer.invoke("unarchive-session", sessionId),
+  renameSession: (sessionId, title) => ipcRenderer.invoke("rename-session", sessionId, title),
   pinSession: (sessionId, pinned) => ipcRenderer.invoke("pin-session", sessionId, pinned),
   sessionJobs: (sessionId) => ipcRenderer.invoke("session-jobs", sessionId),
   killJob: (sessionId, jobId) => ipcRenderer.invoke("kill-job", sessionId, jobId),

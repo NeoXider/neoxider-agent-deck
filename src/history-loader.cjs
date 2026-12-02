@@ -6,6 +6,7 @@ const {
   historyRevision,
   hydrateHistoryImages,
   messagesFromHistory,
+  usageByRoute,
 } = require("./history-model.cjs");
 
 // A chat opens on its newest messages, and older ones load when the reader scrolls up to them.
@@ -150,6 +151,7 @@ async function readHistoryNow(api, sessionId, key, older) {
     revision,
     unchanged: cached?.revision === revision,
     hasOlder,
+    usage: usageByRoute(events, { complete: !hasOlder }),
   };
 }
 

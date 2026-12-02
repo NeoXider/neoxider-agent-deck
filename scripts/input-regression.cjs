@@ -42,6 +42,7 @@ let dashboardCalls = 0;
 let startHarnessCalls = 0;
 const modelReadCalls = [];
 const copiedTexts = [];
+const sessionMenuCalls = [];
 let startHarnessError = "";
 let installUpdateCalls = 0;
 let showThinkingPreference = true;
@@ -158,6 +159,19 @@ function registerStubs() {
   ipcMain.handle("open-harness-session", (_event, sessionId) => { harnessOpenedSessionIds.push(sessionId); return { ok: true }; });
   ipcMain.handle("get-queue", () => queueSnapshotValue);
   ipcMain.handle("copy-text", (_event, text) => { copiedTexts.push(String(text)); return true; });
+  // Like Harness, the next dashboard reflects an archive or a rename.
+  ipcMain.handle("archive-session", (_event, sessionId, options) => {
+    sessionMenuCalls.push(["archive", sessionId, Boolean(options?.stopActivity)]);
+    dashboardValue = { ...dashboardValue, archivedSessionIds: [...(dashboardValue.archivedSessionIds || []), sessionId] };
+    return { archivedSessionIds: dashboardValue.archivedSessionIds };
+  });
+  ipcMain.handle("unarchive-session", (_event, sessionId) => { sessionMenuCalls.push(["unarchive", sessionId]); return { archivedSessionIds: [] }; });
+  ipcMain.handle("rename-session", (_event, sessionId, title) => {
+    sessionMenuCalls.push(["rename", sessionId, title]);
+    dashboardValue = { ...dashboardValue, sessions: (dashboardValue.sessions || []).map((session) => session.sessionId === sessionId ? { ...session, title } : session) };
+    return { title };
+  });
+  ipcMain.handle("pin-session", (_event, sessionId, pinned) => { sessionMenuCalls.push(["pin", sessionId, pinned]); return { pinnedSessionIds: pinned ? [sessionId] : [] }; });
   for (const channel of ["begin-compact-drag", "move-compact-drag", "begin-full-drag", "move-full-drag", "set-edge-pointer-active", "agent-complete"]) {
     ipcMain.on(channel, () => {
       if (channel === "begin-compact-drag") compactDragEvents.push("begin");
@@ -2352,6 +2366,99 @@ async function main() {
     failures.push(`starting Harness did not restore the clicked chat transcript: ${JSON.stringify(startedRestored)}`);
   }
   if (failures.length === failuresBeforeRestoration) console.log("PASS saved chat loads online, Agents selection persists once, and offline reload restores history after Start Harness");
+
+  // --- The card menu (...) on Agents, driven with real clicks: it opens, Rename renames,
+  // Archive and Delete reach Harness. The owner reported all three doing nothing.
+  const failuresBeforeSessionMenu = failures.length;
+  await win.loadFile(path.join(root, "src", "renderer", "index.html"), { query: { screenshotFixture: "agents-recent", screenshotStatic: "1" } });
+  win.focus();
+  await wait(1200);
+  currentMode = "full";
+  dashboardValue = await contents.executeJavaScript("JSON.parse(JSON.stringify(state.dashboard))");
+  const cardSelector = (id) => `#sessions .session-card[data-session-id="${id}"]`;
+  const menuState = () => contents.executeJavaScript(`(() => { const m = document.querySelector('.floating-menu:not(.leaving)'); return m ? { open: true, items: [...m.querySelectorAll('.floating-menu-item b')].map(b => b.textContent), confirming: m.classList.contains('confirming'), renaming: Boolean(m.querySelector('input')) } : { open: false }; })()`);
+  async function openCardMenu(id) {
+    await contents.executeJavaScript(`document.querySelector(${JSON.stringify(cardSelector(id))})?.scrollIntoView({ block: "center" })`);
+    await wait(80);
+    const card = await centerOf(contents, cardSelector(id));
+    if (!card) return null;
+    contents.sendInputEvent({ type: "mouseMove", x: card.x, y: card.y });
+    await wait(120);
+    const button = await centerOf(contents, `${cardSelector(id)} .session-menu-button`);
+    if (!button) return null;
+    click(contents, button.x, button.y);
+    await wait(220);
+    return menuState();
+  }
+  async function clickMenuItem(text) {
+    const point = await contents.executeJavaScript(`(() => { const item = [...document.querySelectorAll('.floating-menu:not(.leaving) .floating-menu-item')].find(b => b.querySelector('b')?.textContent === ${JSON.stringify(text)}); if (!item) return null; const r = item.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
+    if (!point) return false;
+    click(contents, point.x, point.y);
+    await wait(220);
+    return true;
+  }
+  async function clickMenuButton(selector) {
+    const point = await centerOf(contents, `.floating-menu:not(.leaving) ${selector}`);
+    if (!point) return false;
+    click(contents, point.x, point.y);
+    await wait(260);
+    return true;
+  }
+  const opened = await openCardMenu("s-pet");
+  const expectedItems = ["Pin to top", "Rename", "Open in Harness", "Archive", "Delete chat"];
+  if (!opened?.open || expectedItems.some((item) => !opened.items.includes(item))) failures.push(`card menu did not open with rename/archive/delete: ${JSON.stringify(opened)}`);
+  else {
+    await clickMenuItem("Rename");
+    const renaming = await menuState();
+    await contents.executeJavaScript(`(() => { const input = document.querySelector('.floating-menu:not(.leaving) input'); input.focus(); input.select(); })()`);
+    await contents.insertText("Pet physics v2");
+    contents.sendInputEvent({ type: "keyDown", keyCode: "ENTER" });
+    contents.sendInputEvent({ type: "keyUp", keyCode: "ENTER" });
+    await wait(300);
+    const renamedTitle = await contents.executeJavaScript(`document.querySelector(${JSON.stringify(cardSelector("s-pet"))} + " .session-name")?.textContent || ""`);
+    if (!renaming.renaming || JSON.stringify(sessionMenuCalls.at(-1)) !== JSON.stringify(["rename", "s-pet", "Pet physics v2"]) || renamedTitle !== "Pet physics v2") {
+      failures.push(`Rename did not reach Harness or the card: ${JSON.stringify({ renaming, calls: sessionMenuCalls, renamedTitle })}`);
+    }
+    await openCardMenu("s-mini");
+    await clickMenuItem("Archive");
+    const archivedHidden = await contents.executeJavaScript(`!document.querySelector(${JSON.stringify(cardSelector("s-mini"))})`);
+    if (JSON.stringify(sessionMenuCalls.at(-1)) !== JSON.stringify(["archive", "s-mini", false]) || !archivedHidden) {
+      failures.push(`Archive did not reach Harness or hide the card: ${JSON.stringify({ calls: sessionMenuCalls, archivedHidden })}`);
+    }
+    await openCardMenu("s-notes");
+    await clickMenuItem("Delete chat");
+    const confirming = await menuState();
+    const dangerPoint = await centerOf(contents, ".floating-menu:not(.leaving) .floating-menu-actions .danger");
+    const dangerHit = dangerPoint ? await hitAt(contents, dangerPoint) : null;
+    await clickMenuButton(".floating-menu-actions .danger");
+    if (!confirming.confirming || JSON.stringify(sessionMenuCalls.at(-1)) !== JSON.stringify(["archive", "s-notes", false])) {
+      failures.push(`Delete did not confirm and reach Harness: ${JSON.stringify({ confirming, dangerPoint, dangerHit, calls: sessionMenuCalls })}`);
+    }
+  }
+  if (failures.length === failuresBeforeSessionMenu) console.log("PASS the card menu opens on a real click; Rename, Archive and Delete reach Harness");
+
+  // The Edge/avatar badge counts agents that stopped while folded, not notifications: the
+  // owner saw 27 for a handful of agents. One agent finishing twice is one; a failure counts.
+  const badge = await contents.executeJavaScript(`(() => {
+    state.windowMode = "edge";
+    state.stoppedSessionIds.clear(); state.completedSignalSessionIds.clear(); state.errorSignalSessionIds.clear();
+    notifyCompletion({ sessionId: "badge-a", title: "A" });
+    state.completedSignalSessionIds.delete("badge-a");
+    notifyCompletion({ sessionId: "badge-a", title: "A again" });
+    notifyCompletion({ sessionId: "badge-b", title: "B" });
+    signalSessionError({ sessionId: "badge-c", title: "C" });
+    const folded = { text: document.querySelector('.edge-count').textContent, title: document.querySelector('.edge-count').title, visible: document.querySelector('.edge-count').classList.contains('visible') };
+    state.windowMode = "full";
+    notifyCompletion({ sessionId: "badge-d", title: "D seen in full" });
+    const fullAdds = document.querySelector('.edge-count').textContent === "3";
+    state.windowMode = "edge";
+    applyWindowMode("full");
+    const opened = { text: document.querySelector('.edge-count').textContent, visible: document.querySelector('.edge-count').classList.contains('visible') };
+    return { folded, opened, fullAdds };
+  })()`);
+  if (badge.folded.text !== "3" || !badge.folded.visible || badge.folded.title !== "3 agents stopped" || !badge.fullAdds || badge.opened.visible) {
+    failures.push(`the badge did not count stopped agents: ${JSON.stringify(badge)}`);
+  }
 
   for (const failure of failures) console.error(`FAIL ${failure}`);
   if (failures.length === 0) console.log("PASS stable rendering, bounded live-stream paints, named live tool cards, last-intent modes, compact drag, exact-session open, and inline quick reply behave correctly");

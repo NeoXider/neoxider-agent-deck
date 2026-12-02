@@ -43,6 +43,16 @@ test("delete archives the session in DSH, can stop its work first, and restore t
   await assert.rejects(tasks.archive(" "), /session id is required/);
 });
 
+test("rename sends the trimmed title to session/rename and returns the title DSH accepted", async () => {
+  const remote = fakeRemote({ answers: { "session/rename": ({ request }) => ({ title: request.title, seq: 7 }) } });
+  const tasks = tasksFor(remote);
+  assert.deepEqual(await tasks.rename("s1", "  Pet   physics v2 "), { title: "Pet physics v2" });
+  assert.deepEqual(remote.calls[0], { endpoint: "session/rename", args: { request: { sessionId: "s1", title: "Pet physics v2" } }, timeout: 15000 });
+  await assert.rejects(tasks.rename("s1", "   "), /title is required/);
+  await assert.rejects(tasks.rename("s1", "x".repeat(201)), /too long/);
+  await assert.rejects(tasks.rename(" ", "Title"), /session id is required/);
+});
+
 test("pinning and unpinning go to their own endpoints and return the whole pin set", async () => {
   const remote = fakeRemote({ answers: {
     "workspace/pinSession": { pinnedSessionIds: ["a", "b"] },

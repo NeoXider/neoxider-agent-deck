@@ -20,7 +20,7 @@ test("every Harness channel is registered through the guarded handle()", () => {
   const { handlers } = register();
   assert.deepEqual([...handlers.keys()].sort(), [
     "agent-presets", "archive-session", "check-harness-runtime", "copy-text", "get-harness-runtime", "get-harness-target", "goal-activation", "interrupt-subagent", "job-output",
-    "kill-job", "open-dsh-desktop", "open-viewer", "pin-session", "release-window-surface", "restart-harness", "session-jobs", "set-font-family", "set-harness-target", "set-keep-games-in-front", "set-performance-mode", "set-recent-sessions-open", "set-solid-window", "settle-window-surface", "take-keyboard-focus", "unarchive-session", "update-harness",
+    "kill-job", "open-dsh-desktop", "open-viewer", "pin-session", "release-window-surface", "rename-session", "restart-harness", "session-jobs", "set-font-family", "set-harness-target", "set-keep-games-in-front", "set-performance-mode", "set-recent-sessions-open", "set-solid-window", "settle-window-surface", "take-keyboard-focus", "unarchive-session", "update-harness",
   ]);
 });
 
@@ -127,6 +127,7 @@ test("session tasks validate ids, reach the task service and refresh the list af
     archive: async (id, options) => { calls.push(["archive", id, options]); return { archivedSessionIds: [id] }; },
     unarchive: async (id) => { calls.push(["unarchive", id]); return { archivedSessionIds: [] }; },
     pin: async (id, pinned) => { calls.push(["pin", id, pinned]); return { pinnedSessionIds: pinned ? [id] : [] }; },
+    rename: async (id, title) => { calls.push(["rename", id, title]); return { title }; },
     jobs: async (id) => [{ id: "bash-1", owner: id }],
     killJob: async (id, jobId) => ({ id, jobId }),
     jobOutput: async () => ({ output: "ok" }),
@@ -136,8 +137,10 @@ test("session tasks validate ids, reach the task service and refresh the list af
   await call("archive-session", "s1", { stopActivity: true });
   await call("pin-session", "s1", false);
   await call("unarchive-session", "s1");
-  assert.deepEqual(calls, [["archive", "s1", { stopActivity: true }], ["pin", "s1", false], ["unarchive", "s1"]]);
-  assert.equal(log.filter((entry) => entry === "invalidate").length, 3);
+  assert.deepEqual(await call("rename-session", "s1", "New title"), { title: "New title" });
+  assert.deepEqual(calls, [["archive", "s1", { stopActivity: true }], ["pin", "s1", false], ["unarchive", "s1"], ["rename", "s1", "New title"]]);
+  assert.equal(log.filter((entry) => entry === "invalidate").length, 4);
+  await assert.rejects(call("rename-session", " ", "x"), /session id is required/);
   await assert.rejects(call("archive-session", "  "), /session id is required/);
   assert.deepEqual(await call("interrupt-subagent", "kid", "parent"), { child: "kid", parent: "parent" });
   await assert.rejects(call("interrupt-subagent", "kid", ""), /session id is required/);

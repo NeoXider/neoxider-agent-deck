@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.4] - 2026-12-02
+
+### Fixed
+
+- **The chat menu (...) on Agents opened the chat instead of the menu.** Every button shrinks a little while pressed, and that press style replaced the transform that centred the menu button on its card. The button jumped 13px down under the pointer, the release landed on the card, and the card's click opened the chat. The button is now centred without a transform. A real-pointer test in `npm run test:input` covers it.
+- **The Undo toast covered the next menu.** After one chat was archived or deleted, its Undo toast stayed on top of the menu opened next, and a click meant for Delete hit Undo. Menus now sit above toasts.
+- **The Edge and avatar badge counted notifications, not agents.** One chat finishing ten turns in a row added ten, so the badge read 27 for a handful of agents. It now counts the agents that stopped (finished or failed) while the widget was folded. An agent that starts again leaves the count, and opening the widget clears it.
+- **The compaction divider showed a wrong size after compacting.** It took the size before from the provider (732k) and then subtracted Harness's heuristic price of the replaced range (384k), so a compaction that brought the context to 56k read `732k → 352k`. Both numbers now come from the provider: the last request before the compaction and the first one after it. Until that first reply lands, the divider shows only the replaced fragment, and it updates in place when the reply arrives.
+- **A chat's cost was repriced at the model selected now.** Every token the chat had ever used was multiplied by the current model's price, so switching a Sonnet chat to Opus made `~$64` jump to `~$118`, and switching to a local model hid the spend. Deck now keeps each chat's tokens split by the model that served them. A loaded history prices its requests exactly from the log. Each dashboard poll adds the growth of the total to the model that served the latest request, so switching the model with nothing sent changes nothing. The tooltip lists every model and its share. Usage older than what Deck has seen or loaded is priced at the most likely model and marked as assumed.
+
+### Added
+
+- **Rename and Archive in the chat menu.** Rename edits the title right in the menu (DSH `session/rename`). Archive hides the chat at once with Undo, and asks first when the chat is working, because archiving stops it.
+
+### Security
+
+- `npm audit` reported new advisories in the build tooling only: cross-spawn (critical, Windows batch-file command injection) and node-tar (high, symlink escapes and parser bugs in every 7.x). cross-spawn moved to 7.1.2 within range. `tar` is pinned to 8.0.5 through `overrides`, since `electron-builder` still asks for `^7.5.7`. Packaging was checked with it. Nothing in the app itself changed.
+
 ## [1.3.3] - 2026-11-18
 
 ### Fixed

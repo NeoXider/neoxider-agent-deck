@@ -38,15 +38,59 @@ function anchoredCompaction() {
   return [anchor, compact, landed];
 }
 
-test("compaction includes retained context and cached prompt tokens, not the summarizer's usage", () => {
-  const marker = messagesFromHistory(anchoredCompaction()).at(-1);
-  assert.equal(marker.countScope, "context");
-  assert.equal(marker.beforeTokens, 81009);
-  assert.equal(marker.afterTokens, 40009);
-  assert.match(marker.text, /full context/);
+test("compaction never subtracts heuristic fragment tokens from actual provider usage", () => {
+  const history = anchoredCompaction();
+  history[0].event.data.usage = { inputTokens: 4, cacheWriteTokens: 334233 };
+  history[1].event.data.shadowedTokenCount = 179170;
+  history[2].event.data.source = { kind: "compact-checkpoint", compactionId: "compact-a" };
+  const marker = messagesFromHistory(history).at(-1);
+  assert.equal(marker.countScope, "fragment");
+  assert.equal(marker.beforeTokens, 179170);
+  assert.equal(marker.afterTokens, 1000);
+  assert.match(marker.text, /replaced fragment only/);
 });
 
-test("uncertain anchors and mismatched replacement ranges fall back to explicitly scoped fragments", () => {
+// The owner's /compact on 2026-11-28: the last request before it read 732,128 tokens, the
+// first after it 56,277. The old divider said 732k -> 352k (provider minus a heuristic).
+const reply = (seq, usage) => entry("assistant/message", seq, { usage, message: { content: [{ type: "text", text: `Reply ${seq}` }] } });
+
+test("both sides of a compaction come from the provider once the first reply after it lands", () => {
+  const history = [
+    reply(10, { inputTokens: 2128, cacheReadTokens: 730000 }),
+    summary(11, "compact-a", 384299),
+    checkpoint(12, "compact-a", [{ type: "text", text: "x".repeat(16000) }]),
+    human(13, "After"),
+    reply(14, { inputTokens: 277, cacheReadTokens: 50000, cacheWriteTokens: 6000 }),
+    reply(15, { inputTokens: 576, cacheReadTokens: 56000 }),
+  ];
+  const marker = messagesFromHistory(history).find((message) => message.role === "compaction");
+  assert.equal(marker.countScope, "context");
+  assert.equal(marker.estimated, false);
+  assert.equal(marker.beforeTokens, 732128);
+  assert.equal(marker.afterTokens, 56277, "the first request after the checkpoint, not a later one");
+  assert.match(marker.text, /732128 → 56277/);
+  assert.deepEqual(messagesFromHistory(JSON.parse(JSON.stringify(history))), messagesFromHistory(history), "reload gives the same divider");
+});
+
+test("a compaction with no reply after it yet keeps the fragment label", () => {
+  const history = [reply(10, { inputTokens: 2128, cacheReadTokens: 730000 }), summary(11, "compact-a", 384299), checkpoint(12)];
+  const marker = messagesFromHistory(history).at(-1);
+  assert.equal(marker.countScope, "fragment");
+  assert.equal(marker.beforeTokens, 384299);
+  assert.equal(marker.estimated, true);
+  // The reply lands: the same history, one event longer, now prices the full context.
+  const landed = messagesFromHistory([...history, reply(13, { inputTokens: 56277 })]).find((message) => message.role === "compaction");
+  assert.deepEqual([landed.countScope, landed.beforeTokens, landed.afterTokens], ["context", 732128, 56277]);
+});
+
+test("without a provider count before the compaction the reply after it cannot price it", () => {
+  const history = [human(1, "Before"), summary(2), checkpoint(3), reply(4, { inputTokens: 56277 })];
+  const marker = messagesFromHistory(history).find((message) => message.role === "compaction");
+  assert.equal(marker.countScope, "fragment");
+  assert.equal(marker.beforeTokens, 100000);
+});
+
+test("fragment counts do not depend on availability of a provider anchor", () => {
   for (const mutate of [
     (h) => { delete h[0].event.data.usage; },
     (h) => { h[0].event.data.usage.inputTokens = "20000"; },
@@ -64,7 +108,7 @@ test("uncertain anchors and mismatched replacement ranges fall back to explicitl
   }
 });
 
-test("intervening tool results add pressure while request changes invalidate the old anchor", () => {
+test("tool results and request header changes do not affect fragment counts", () => {
   for (const changedHeader of [false, true]) {
     const history = anchoredCompaction();
     history[1].event.seq = 12;
@@ -74,8 +118,9 @@ test("intervening tool results add pressure while request changes invalidate the
     if (!changedHeader) middle.event.surfaceOp = "append";
     history.splice(1, 0, middle);
     const marker = messagesFromHistory(history).at(-1);
-    assert.equal(marker.countScope, changedHeader ? "fragment" : "context");
-    if (!changedHeader) assert.equal(marker.beforeTokens, 81023);
+    assert.equal(marker.countScope, "fragment");
+    assert.equal(marker.beforeTokens, 42000);
+    assert.equal(marker.afterTokens, 1000);
   }
 });
 

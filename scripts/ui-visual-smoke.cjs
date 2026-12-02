@@ -22,7 +22,7 @@ const cases = [
   // Agents in 1.1: Recent above the groups, newest first, a pinned chat on top of its group,
   // the Harness chip, and the card menu with its in-place delete confirmation.
   { name: "agents-recent", tab: "agents", fixture: "agents-recent", width: 380, height: 620, expect: { recentSessionCards: 4, pinnedSessionCards: 1, firstGroupedSession: "s-docs", harnessSourceLabel: "DeepSeek Harness", titlebarOverlap: false } },
-  { name: "session-menu", serial: true, tab: "agents", fixture: "session-menu", width: 380, height: 620, expect: { floatingMenuItems: 3, floatingMenuConfirming: false } },
+  { name: "session-menu", serial: true, tab: "agents", fixture: "session-menu", width: 380, height: 620, expect: { floatingMenuItems: 5, floatingMenuConfirming: false } },
   { name: "session-delete-confirm", serial: true, tab: "agents", fixture: "session-delete-confirm", width: 380, height: 620, expect: { floatingMenuConfirming: true } },
   // A chat's subagents and background jobs, and a subagent opened as a chat of its own.
   // The chip in the heading carries the chat with its subagents, each at its own model's price.

@@ -142,6 +142,11 @@ function registerDeckHandlers({
     invalidateDashboard();
     return result;
   });
+  handle("rename-session", async (_event, sessionId, title) => {
+    const result = await tasks().rename(requireSessionId(sessionId), title);
+    invalidateDashboard();
+    return result;
+  });
   handle("pin-session", async (_event, sessionId, pinned) => {
     const result = await tasks().pin(requireSessionId(sessionId), pinned !== false);
     invalidateDashboard();

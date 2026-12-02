@@ -132,6 +132,7 @@ test("a superseded backend revision is applied before matching-revision response
       return new Promise((resolve) => pending.push(resolve));
     } } },
     selectedSessionUpdatedAt: () => 2,
+    noteHistoryUsage() {},
     commandFeedbackFor: () => null,
     setActivity() {}, modeFromMessages: () => null,
     renderMessages(messages) { state.currentMessages = messages; },

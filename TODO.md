@@ -2,15 +2,6 @@
 
 This backlog records planned work only. Items are not part of the current release until their acceptance checks pass.
 
-## Compaction divider shows a wrong "after" size (open)
-
-- Symptom (2026-11-28): `/compact` in a Claude Sonnet 5.5 chat showed `Context ≈ 732k → 352k` ("Compacted 1015 history items (~384299 tokens)"). The session journal holds the provider's own usage: the last request before the compaction was 732,128 tokens, the first request after it 56,277 (the next one 56,576). The real context fell to ~56k; the divider claimed 352k, so a working compaction looked like a failed one.
-- Why: the tracker in `src/context-compaction.cjs` (still in HEAD and in the shipped build) takes `beforeTokens` from the last provider usage sample (real tokens, 732,128) and computes `afterTokens = before − shadowedTokenCount + summary estimate`. `shadowedTokenCount` is Harness's heuristic price of the replaced range (384,299 here), which on this chat runs 1.5–1.8× below the provider's count (the real removed amount was ~676k). 732,128 − 384,299 + ~4.2k summary ≈ 352k. The divider subtracts a heuristic count from a provider count, so the result matches neither.
-- Impact: nobody can tell from the chat whether a compaction worked, and compaction thresholds were tuned against numbers that were wrong. The same mixed-unit class was first noted on 2026-11-20 (see `~/.dsh/AGENTS.md`); the Deck side of it was never shipped.
-- State of the working tree: uncommitted changes drop `src/context-compaction.cjs` and label the divider `Fragment` with only the replaced fragment → summary size (`src/history-model.cjs`, `countScope: "fragment"`). That is honest, but it never shows how large the context really is.
-- Fix: take both numbers from the provider. `before` = input + cacheRead + cacheWrite of the last `assistant/message` before the checkpoint; `after` = the same sum on the first `assistant/message` after it. Show `Context 732k → 56k`. Until that first reply arrives, show only the fragment label or `Context 732k → …`; never subtract a heuristic count from a provider count.
-- Acceptance: a test built from the numbers above (732,128 → 56,277) gives that label; a compaction without a later reply keeps the fragment label; the divider updates in place when the reply lands (extend `scripts/compaction-smoke.cjs`); the live context meter is unchanged.
-
 ## Model picker: favourites and recent models (open)
 
 - Request (owner, 2026-11-28): the model picker should have a Favourites group (star a model, unstar it) and an extra Recent group with the last used models, above the provider groups.
@@ -23,12 +14,12 @@ This backlog records planned work only. Items are not part of the current releas
 - Why: a long paste (logs, stack traces, diffs) fills the composer, hides what was typed around it and makes editing the message hard.
 - Acceptance: a paste above a threshold (for example more than 10 lines or 2,000 characters) becomes a chip with the line count; the chip can be expanded, edited or removed; the full text is sent to the agent unchanged and the transcript shows it in full; short pastes stay inline; the queue Edit flow and Reuse keep the full text.
 
-## Chat cost is repriced at the current model when the model changes (bug, open)
+## Shipped in 1.3.4
 
-- Symptom (2026-11-28): a long chat run on Claude Sonnet 5.5 showed `~$64.43`; after switching the same chat to Claude Opus 5.5 the header jumped to `~$118.13` within a few steps. The earlier Sonnet requests were not re-run, yet their cost changed.
-- Why: `sessionSpend` in `src/renderer/model-pricing.js` takes the price of `modelSelection.lastUsed` (or `next`) and multiplies the whole session `tokenUsage` total by it. The total has no per-model split, so every token the chat ever used is priced at the model selected now. Switching to a dearer model inflates the past, switching to a cheaper one (or a free or local model) hides it. Subagents are already priced per model in `treeSpend`; the chat's own tokens are not.
-- Fix: price each provider request at the model that served it. Every `assistant/message` in the session log carries its own `usage` and `source` (provider and model); sum `usageSpend(usage, priceFor(provider, model))` per request, or keep a per-model running total that a model change never revises. Fall back to the current flat total only for old histories without per-request usage, and mark that figure as approximate.
-- Acceptance: a test with a history of N requests on model A followed by M on model B gives A-price x A-tokens + B-price x B-tokens; switching the model without sending anything leaves the shown cost unchanged; a free or local model added later adds 0 and does not zero the earlier spend; the tooltip breakdown lists the models used.
+- The chat menu (...) opens on a real click again (a press style moved the button out from under the pointer); Rename and Archive joined Pin, Open in Harness and Delete; menus sit above the Undo toast. Pinned by a real-pointer case in `npm run test:input`.
+- The Edge/avatar badge counts agents that stopped while folded, not notifications; pinned in `npm run test:input`.
+- The compaction divider takes both sizes from the provider (last request before, first after) and keeps the fragment label until that reply lands; pinned by test/context-compaction.test.cjs and `scripts/compaction-smoke.cjs`.
+- A chat's cost is each model's tokens at that model's price (src/renderer/spend-ledger.js, history-model `usageByRoute`); a model change with nothing sent leaves it unchanged; pinned by test/spend-ledger.test.cjs.
 
 ## Shipped in 1.3.3
 

@@ -91,6 +91,16 @@ function createHarnessTasks({ api }) {
     return { archivedSessionIds: Array.isArray(value?.archivedSessionIds) ? value.archivedSessionIds : [] };
   }
 
+  // DSH resumes the session to rename it, so this works on an idle chat too. The title DSH
+  // accepted comes back (it trims and may refuse an empty one as session/title-invalid).
+  async function rename(sessionId, title) {
+    const text = String(title ?? "").replace(/\s+/g, " ").trim();
+    if (!text) throw new Error("A title is required");
+    if (text.length > 200) throw new Error("The title is too long");
+    const value = await (await remote()).call("session/rename", { request: { sessionId: requireId(sessionId), title: text } }, 15000);
+    return { title: typeof value?.title === "string" ? value.title : text };
+  }
+
   async function pin(sessionId, pinned = true) {
     const value = await (await remote()).call(pinned ? "workspace/pinSession" : "workspace/unpinSession", { request: { sessionId: requireId(sessionId) } }, 15000);
     return { pinnedSessionIds: Array.isArray(value?.pinnedSessionIds) ? value.pinnedSessionIds : [] };
@@ -152,7 +162,7 @@ function createHarnessTasks({ api }) {
     return { ok: true };
   }
 
-  return { archive, unarchive, pin, jobs, killJob, jobOutput, interruptSubagent };
+  return { archive, unarchive, rename, pin, jobs, killJob, jobOutput, interruptSubagent };
 }
 
 module.exports = { OUTPUT_LIMIT, createHarnessTasks, normalizeJob, readStream, sortJobs };

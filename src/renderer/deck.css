@@ -30,16 +30,21 @@
 .session-card .session-pin { position:absolute; z-index:2; top:-5px; right:-5px; display:none; width:14px; height:14px; padding:2px; border:1px solid color-mix(in srgb,var(--warning) 40%,transparent); border-radius:50%; background:var(--surface-2-solid); color:var(--warning); }
 .session-card.pinned .session-pin { display:block; animation:pin-drop .32s cubic-bezier(.18,.9,.22,1.2) both; }
 @keyframes pin-drop { from { opacity:0; transform:translateY(-5px) scale(.6) rotate(-25deg); } }
-.session-menu-button { position:absolute; top:50%; right:5px; width:26px; height:26px; display:grid; place-items:center; padding:0; border:1px solid transparent; border-radius:8px; background:var(--surface-2); color:var(--muted); cursor:pointer; opacity:0; transform:translateY(-50%) scale(.9); pointer-events:none; }
+/* Centred by top, not by a translate: the global button:active scale replaces the whole
+   transform, so a translate-centred button jumped 13px down under the pressed pointer, the
+   release landed on the card, and the click opened the chat instead of this menu. */
+.session-menu-button { position:absolute; top:calc(50% - 13px); right:5px; width:26px; height:26px; display:grid; place-items:center; padding:0; border:1px solid transparent; border-radius:8px; background:var(--surface-2); color:var(--muted); cursor:pointer; opacity:0; transform:scale(.9); pointer-events:none; }
 .session-menu-button .ui-icon { width:15px; height:15px; }
-.session-card:hover .session-menu-button, .session-card:focus-within .session-menu-button, .session-menu-button[aria-expanded="true"] { opacity:1; transform:translateY(-50%); pointer-events:auto; }
+.session-card:hover .session-menu-button, .session-card:focus-within .session-menu-button, .session-menu-button[aria-expanded="true"] { opacity:1; transform:none; pointer-events:auto; }
 .session-menu-button:hover, .session-menu-button:focus-visible { border-color:var(--line-strong); color:var(--text); }
 .session-card:hover .session-state, .session-card:focus-within .session-state { opacity:0; }
 .session-card .session-state { transition:opacity var(--dur-1) ease; }
 
 /* --- Floating menu and the in-widget confirmation ---------------------------------------- */
 
-.floating-menu { position:absolute; z-index:60; min-width:196px; max-width:min(280px,calc(100% - 16px)); display:flex; flex-direction:column; gap:1px; padding:5px; border:1px solid var(--line-strong); border-radius:var(--radius-md); background:var(--surface-2); box-shadow:var(--shadow-pop); animation:menu-in var(--dur-2) var(--ease-out) both; }
+/* Above the Undo toast: the toast of one archive covered the next menu's buttons, and a
+   click meant for Delete hit Undo. */
+.floating-menu { position:absolute; z-index:66; min-width:196px; max-width:min(280px,calc(100% - 16px)); display:flex; flex-direction:column; gap:1px; padding:5px; border:1px solid var(--line-strong); border-radius:var(--radius-md); background:var(--surface-2); box-shadow:var(--shadow-pop); animation:menu-in var(--dur-2) var(--ease-out) both; }
 .floating-menu.leaving { animation:floating-menu-out .14s ease-in both; pointer-events:none; }
 .floating-menu-item { width:100%; display:flex; align-items:center; gap:9px; min-height:32px; padding:6px 8px; border:0; border-radius:var(--radius-sm); background:transparent; color:var(--text); cursor:pointer; text-align:left; }
 .floating-menu-item:hover, .floating-menu-item:focus-visible { background:var(--surface-strong); }
@@ -50,7 +55,10 @@
 .floating-menu-item.current > .ui-icon { color:var(--mint); }
 .floating-menu-item.danger, .floating-menu-item.danger > .ui-icon { color:#ff9fb2; }
 .floating-menu-item.danger:hover { background:rgba(255,115,143,.12); }
-.floating-menu.confirming { width:260px; gap:6px; padding:12px; }
+.floating-menu:is(.confirming,.renaming) { width:260px; gap:6px; padding:12px; }
+.floating-menu-input { width:100%; min-width:0; height:30px; padding:0 9px; border:1px solid var(--line-strong); border-radius:var(--radius-sm); background:var(--code-bg); color:var(--text); font:inherit; font-size:13px; outline:none; }
+.floating-menu-input:focus-visible { border-color:color-mix(in srgb,var(--mint) 60%,transparent); box-shadow:0 0 0 3px color-mix(in srgb,var(--mint) 14%,transparent); }
+.floating-menu-actions button.primary { border-color:color-mix(in srgb,var(--mint) 45%,transparent); background:color-mix(in srgb,var(--mint) 16%,transparent); }
 .floating-menu-title { color:var(--text); font-size:13px; font-weight:650; line-height:1.35; overflow-wrap:anywhere; }
 .floating-menu-text { color:var(--muted); font-size:11.5px; line-height:1.45; }
 .floating-menu-actions, .deck-confirm-actions { display:flex; justify-content:flex-end; gap:6px; margin-top:4px; }
