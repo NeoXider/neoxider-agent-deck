@@ -270,6 +270,26 @@ test('header timeout is bounded but response stream may continue afterwards', as
   assert.equal(await streamed.text(), 'long stream completed');
 });
 
+test('zero header timeout leaves long upstream waits unbounded', async t => {
+  const f = await fixture(t, { headerTimeoutMs: 0, handleUpstream: (req, res) => {
+    if (req.url === '/slow') {
+      setTimeout(() => { res.writeHead(200); res.end('arrived late'); }, 400);
+      return;
+    }
+  } });
+  const cookie = await f.approve();
+  const slow = await f.request('/slow', { cookie });
+  assert.equal(slow.status, 200);
+  assert.equal(await slow.text(), 'arrived late');
+  // '/hang' never responds: with a cap it would 502 after the cap; unbounded it stays pending.
+  const hang = f.request('/hang', { cookie });
+  const outcome = await Promise.race([
+    hang.then(response => response.status),
+    new Promise(resolve => setTimeout(() => resolve('pending'), 350)),
+  ]);
+  assert.equal(outcome, 'pending');
+});
+
 test('upgraded sessions close at expiration and server shutdown', async t => {
   let time = 0;
   const f = await fixture(t, { now: () => time, sessionTtlMs: 100,

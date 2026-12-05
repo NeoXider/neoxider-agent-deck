@@ -11,7 +11,7 @@ const digest = token => createHash('sha256').update(String(token || '')).digest(
 function createDeviceAccessServer({ upstreamUrl = 'http://127.0.0.1:3080',
   getLaunchUrl, approveDevice, host = '127.0.0.1', port = 3099,
   allowedHosts = [], pendingTtlMs = 120000, sessionTtlMs = 30 * DAY,
-  now = Date.now, headerTimeoutMs = 15000, loadTrustedDevices = () => [], saveTrustedDevices = () => {} } = {}) {
+  now = Date.now, headerTimeoutMs = 0, loadTrustedDevices = () => [], saveTrustedDevices = () => {} } = {}) {
   const upstream = new URL(upstreamUrl);
   if (!['http:', 'https:'].includes(upstream.protocol) || upstream.username || upstream.password) throw new Error('Invalid upstream');
   const transport = upstream.protocol === 'https:' ? https : http;
@@ -142,6 +142,9 @@ function createDeviceAccessServer({ upstreamUrl = 'http://127.0.0.1:3080',
     } catch { if (!res.headersSent) reply(res, 502, { error: 'DSH authentication is unavailable' }); }
   }
   function boundHeaderWait(request) {
+    // 0 means unbounded: a long compaction may outlive any fixed cap, and a dead upstream
+    // still surfaces through the error handlers below.
+    if (!headerTimeoutMs) return;
     let timer;
     let settled = false;
     request.once('finish', () => {
