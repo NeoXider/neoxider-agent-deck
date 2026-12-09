@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.5] - 2026-12-09
+
+### Fixed
+
+- **A healthy Harness start was reported as failed.** Deck gave Harness 30 seconds to print its launch URL, but DSH 0.2.2 with MCP plugins takes 35 to 40 seconds, and 85 seconds on the first start after a Node upgrade. Start and Restart then showed "did not become ready before the startup timeout" or "Harness is running, but the widget lost access" while Harness was a few seconds from ready. Deck now waits up to three minutes. A Harness that exits early still fails at once, and the error of a timed-out Restart no longer stays on the banner once Harness answers.
+- **The chat jumped while you read older messages.** When a row above the one being read changed height on its own (an Inter font subset loading the first time its characters show, a tool card easing open or shut), the text moved by that much: 298px for a grown row, 33px for an opening card. The log now keeps the row being read in place. Regression checks in `npm test` and `npm run test:stability` cover it.
+- **A long compaction through device access was cut off.** The device-access proxy waited at most 15 seconds for Harness's response headers, and a compaction can take longer. The wait is now unbounded; a dead Harness still surfaces as an error.
 ## [1.3.4] - 2026-12-02
 
 ### Fixed
