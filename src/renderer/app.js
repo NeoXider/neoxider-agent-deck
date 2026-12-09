@@ -7271,6 +7271,9 @@ async function performRefresh() {
     state.harnessNeedsAuth = !dashboard.harness && dashboard.needsAuth === true;
     state.harnessAuthError = !dashboard.harness ? String(dashboard.error || "") : "";
     if (dashboard.harness) state.harnessStartError = "";
+    // A Restart that timed out while Harness was still booting leaves its error behind;
+    // once Harness answers it is stale and would resurface on the next offline banner.
+    if (dashboard.harness && !state.harnessConnectBusy && !state.harnessStarting) state.harnessConnectError = "";
     if (state.harnessOffline) invalidateDisconnectedStreams(liveRevisionsAtRequest);
     document.body.classList.toggle("harness-offline", state.harnessOffline);
     state.dashboard = dashboard;

@@ -280,7 +280,10 @@ function createHarnessLauncher({
   openPath = null,
   probeReady = () => defaultProbeReady(harnessUrl),
   delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
-  readinessAttempts = 60,
+  // 360 × 500 ms = 3 minutes. dsh 0.2.2 with MCP plugins routinely takes 35–40 s to print
+  // its launch URL, and 85 s on the first start after a Node upgrade, so the former 30 s
+  // budget failed healthy starts. A launch that exits early still fails at once.
+  readinessAttempts = 360,
   readinessInterval = 500,
   requireBrowserUrl = false,
   onBrowserUrl = () => {},
