@@ -14,6 +14,12 @@ This backlog records planned work only. Items are not part of the current releas
 - Why: a long paste (logs, stack traces, diffs) fills the composer, hides what was typed around it and makes editing the message hard.
 - Acceptance: a paste above a threshold (for example more than 10 lines or 2,000 characters) becomes a chip with the line count; the chip can be expanded, edited or removed; the full text is sent to the agent unchanged and the transcript shows it in full; short pastes stay inline; the queue Edit flow and Reuse keep the full text.
 
+## Game Bar companion: turn its updates off (open)
+
+- Request (owner, 2026-12-10): just switch off updates of the Xbox Game Bar companion.
+- Why: every release spends a CI job building and publishing the companion (the `gamebar` job in `.github/workflows/release.yml`, plus the separate "Xbox Game Bar compile verification" workflow on every push to `main`), and the owner does not use it.
+- Acceptance: a release no longer builds, attaches or offers a Game Bar companion update, and Deck's updater no longer checks for or installs one; the companion source stays in the repo and can be built by hand; the README, CHANGELOG and `scripts/verify-release-artifacts.cjs` agree with the new release payload; an installed companion keeps working as it is.
+
 ## Shipped in 1.3.4
 
 - The chat menu (...) opens on a real click again (a press style moved the button out from under the pointer); Rename and Archive joined Pin, Open in Harness and Delete; menus sit above the Undo toast. Pinned by a real-pointer case in `npm run test:input`.
