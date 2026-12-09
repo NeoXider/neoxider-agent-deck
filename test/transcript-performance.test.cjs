@@ -176,6 +176,61 @@ test("mode restoration preserves reading through layout frames and stops on user
   assert.equal(frames.length, 0);
 });
 
+// .messages has overflow-anchor:none. A row above the reader that changed height on its own
+// (a font subset swapping in, a tool card easing open) moved the text being read with no hand
+// on the log, because the row observer only repaired spacers and followed the bottom.
+test("a row above the reader that changes height on its own leaves the text where it is", () => {
+  const heights = Array.from({ length: 40 }, () => 100);
+  const root = {
+    scrollTop: 0, clientHeight: 500, clientWidth: 400, dataset: {},
+    get scrollHeight() { return heights.reduce((sum, height) => sum + height, 0); },
+    getBoundingClientRect: () => ({ top: 0, bottom: 500, height: 500 }),
+  };
+  root.children = heights.map((_, index) => ({
+    dataset: { transcriptKey: `row:${index}` },
+    getBoundingClientRect() {
+      const top = heights.slice(0, index).reduce((sum, height) => sum + height, 0) - root.scrollTop;
+      return { top, bottom: top + heights[index], height: heights[index] };
+    },
+  }));
+  const state = { selectedSessionId: "session", windowMode: "full", messagesStickToBottom: false, currentMessages: Array(40) };
+  let repairs = 0;
+  const context = vm.createContext({
+    state, root, $: () => root, document: { body: { classList: { contains: () => false } } },
+    activeMessageScrollPin: () => null, scheduleTranscriptViewportRepair: () => { repairs++; },
+    transcriptFollowing: () => state.messagesStickToBottom,
+  });
+  vm.runInContext(`
+    let transcriptReadingPosition = null;
+    let transcriptUserPointerActive = false;
+    let transcriptProgrammaticScrollAt = 0;
+    let transcriptProgrammaticScrollTop = null;
+    ${["transcriptRowsResized", "readingPositionIsCurrent", "rememberTranscriptReadingPosition", "captureTranscriptAnchor",
+      "restoreTranscriptAnchor", "transcriptViewportScale", "settleTranscriptScroll"].map(declaration).join("\n")}
+  `, context);
+  const onScreen = (index) => root.children[index].getBoundingClientRect().top;
+  root.scrollTop = 1030;
+  vm.runInContext("rememberTranscriptReadingPosition(root)", context);
+  const reading = onScreen(10);
+  heights[3] += 300; // late formatting above the viewport
+  vm.runInContext("transcriptRowsResized()", context);
+  assert.equal(onScreen(10), reading, "the row being read stays on screen where it was");
+  assert.equal(root.scrollTop, 1330);
+  heights[4] -= 60; // the next frame of an ease, measured against the corrected anchor
+  vm.runInContext("transcriptRowsResized()", context);
+  assert.equal(onScreen(10), reading, "every frame of an ease is compensated, not just the first");
+  heights[20] += 500; // below the reader: nothing to correct
+  vm.runInContext("transcriptRowsResized()", context);
+  assert.equal(onScreen(10), reading);
+  // A scroll the anchor has not seen yet (a mode change still settling, a resize) is not
+  // overridden with an older reading position.
+  root.scrollTop = 400;
+  heights[1] += 50;
+  vm.runInContext("transcriptRowsResized()", context);
+  assert.equal(root.scrollTop, 400, "an anchor taken before the latest scroll is not trusted");
+  assert.equal(repairs, 4);
+});
+
 test("stale, empty, and invalid transcript ranges recover even without a changed history length", () => {
   for (const range of ["transcriptViewStart=0;transcriptViewEnd=0", "transcriptViewStart=9999;transcriptViewEnd=9999", "transcriptViewStart=NaN;transcriptViewEnd=NaN"]) {
     const app = harness();

@@ -5568,6 +5568,7 @@ function rememberTranscriptReadingPosition(root) {
   transcriptReadingPosition = {
     sessionId: state.selectedSessionId,
     width: root.clientWidth,
+    top: root.scrollTop,
     anchor: captureTranscriptAnchor(root),
   };
 }
@@ -5760,9 +5761,25 @@ function transcriptRowsResized() {
   if (!root?.clientHeight || root.clientWidth < 250 || state.windowMode !== "full" || state.transcriptModeRestore
     || state.scrollLatestAutoScrolling || activeMessageScrollPin()) return;
   // A hand dragging a selection or the scrollbar owns the scroll until it lets go.
-  if (transcriptFollowing() && !transcriptUserPointerActive
-    && root.scrollHeight - root.scrollTop - root.clientHeight > 1) settleTranscriptScroll(root, root.scrollHeight);
+  if (transcriptFollowing()) {
+    if (!transcriptUserPointerActive && root.scrollHeight - root.scrollTop - root.clientHeight > 1) settleTranscriptScroll(root, root.scrollHeight);
+  } else if (readingPositionIsCurrent(root)) {
+    // .messages has overflow-anchor:none, so a row above the reader that changes height on
+    // its own - a font subset swapping in (Inter's Cyrillic and Latin-ext faces load on first
+    // use), a tool card easing open or shut - moved the text being read by that much with no
+    // hand on the log. The reading anchor was taken after the last scroll or render; putting
+    // it back pins the row on screen. It is only trusted while nothing scrolled since then.
+    restoreTranscriptAnchor(root, transcriptReadingPosition.anchor);
+    rememberTranscriptReadingPosition(root);
+  }
   scheduleTranscriptViewportRepair();
+}
+
+function readingPositionIsCurrent(root) {
+  const position = transcriptReadingPosition;
+  return Boolean(position?.anchor) && position.sessionId === state.selectedSessionId && position.width === root.clientWidth
+    && Math.abs(root.scrollTop - position.top) < 1
+    && !document.body.classList.contains("mode-transition-in") && !document.body.classList.contains("mode-transition-out");
 }
 
 // The average rendered row keeps both spacers honest without measuring every
@@ -8941,8 +8958,11 @@ $("#messages").addEventListener("scroll", () => {
   scheduleTranscriptViewportRepair();
   syncMessageMagnet();
   const root = $("#messages");
-  // A resize can also emit scroll before ResizeObserver restores the old row.
-  if (!transcriptReadingPosition || transcriptReadingPosition.width === root.clientWidth) {
+  // A resize can also emit scroll before ResizeObserver restores the old row. A scroll that
+  // lands where the anchor was last taken is the row observer's own correction: measuring
+  // again here would read a card's ease one frame ahead of its observer and take that
+  // frame's movement as the new reading position, so a card opening above slid the text.
+  if (!transcriptReadingPosition || (transcriptReadingPosition.width === root.clientWidth && !readingPositionIsCurrent(root))) {
     rememberTranscriptReadingPosition(root);
   }
 });

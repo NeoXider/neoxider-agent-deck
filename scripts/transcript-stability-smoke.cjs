@@ -76,6 +76,30 @@ async function main() {
     result.resizeAnchorStable = beforeResize.key === resized.key && Math.abs(beforeResize.offset - resized.offset) < 1.5;
     document.body.style.width = '';
     await frames();
+    // Rows above the reader change height with no hand on the log: a font subset swaps in, a
+    // tool card eases open. overflow-anchor is off, so the text must not move with them.
+    const screenTop = anchor => [...log.children].find(row => row.dataset.transcriptKey === anchor.key)
+      .getBoundingClientRect().top - log.getBoundingClientRect().top;
+    const rowAbove = () => [...log.children].filter(row => row.dataset.transcriptKey
+      && row.getBoundingClientRect().bottom < log.getBoundingClientRect().top - 20).pop();
+    const beforeGrowth = captureTranscriptAnchor(log);
+    const late = document.createElement('p');
+    late.textContent = 'Late content. '.repeat(80);
+    rowAbove().append(late);
+    await frames();
+    result.rowGrowthAnchorStable = Math.abs(screenTop(beforeGrowth) - beforeGrowth.offset) < 1.5;
+    const beforeEase = captureTranscriptAnchor(log);
+    const easing = rowAbove();
+    easing.style.height = easing.offsetHeight + 'px';
+    void easing.offsetHeight;
+    easing.style.transition = 'height 200ms linear';
+    easing.style.height = (easing.offsetHeight + 160) + 'px';
+    for (let i = 0; i < 4; i++) await frames();
+    await new Promise(resolve => setTimeout(resolve, 250));
+    await frames();
+    result.easeAnchorStable = Math.abs(screenTop(beforeEase) - beforeEase.offset) < 1.5;
+    easing.style.transition = '';
+    await frames();
     const idleTop = log.scrollTop;
     await new Promise(resolve => setTimeout(resolve, 600));
     result.noIdleScroll = Math.abs(log.scrollTop - idleTop) < 1.5;
