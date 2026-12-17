@@ -54,6 +54,21 @@ test("generation detection separates legacy, gated, and down hosts", async () =>
   assert.equal(await detectGeneration("http://127.0.0.1:3080", null), "down");
 });
 
+test("startup and transport agree on the DSH 0.3 login page and reject unrelated challenges", async () => {
+  const { defaultProbeReady } = require("../src/harness-launcher.cjs");
+  const url = "http://127.0.0.1:3080";
+  const form = '<form id="token-form" action="./" method="get"></form>';
+  const pairing = "<dsh-device-pairing></dsh-device-pairing>";
+  for (const [text, expected] of [
+    [`<!doctype html><html lang="zh"><body>${form}${pairing}</body></html>`, "gated"],
+    [form, "down"], [pairing, "down"], ["Connect to this Host", "down"],
+  ]) {
+    const fetchImpl = async () => response({ ok: false, status: 401, text });
+    assert.equal(await detectGeneration(url, fetchImpl), expected);
+    assert.equal(await defaultProbeReady(url, fetchImpl), expected === "gated");
+  }
+});
+
 test("cookie minting reads the manual-redirect Set-Cookie once", async () => {
   const seen = [];
   const fetchImpl = async (url, options) => {
@@ -164,7 +179,7 @@ test("envelope violations surface instead of returning garbage", async () => {
   );
   await assert.rejects(
     minting(authed(async () => response({ ok: false, status: 500 }))).call("session/list", {}, 50),
-    /Harness HTTP 500/,
+    { message: "Harness HTTP 500", status: 500 },
   );
   await assert.rejects(
     createRemoteTransport({ ...base, getLaunchBrowserUrl: () => "" }).call("session/list", {}),

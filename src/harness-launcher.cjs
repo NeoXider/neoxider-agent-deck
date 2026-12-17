@@ -3,6 +3,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawn, execFile } = require("node:child_process");
 const { newestRuntimeEntry } = require("./harness-runtime.cjs");
+const { detectGeneration } = require("./harness-transport.cjs");
 
 // Pinned to the runtime covered by the end-to-end compatibility smoke.
 // Bump deliberately with a compatibility recheck, never silently.
@@ -232,21 +233,7 @@ async function killProcessOnPort(port, {
 }
 
 async function defaultProbeReady(harnessUrl, fetchImpl = globalThis.fetch) {
-  if (typeof fetchImpl !== "function") return false;
-  try {
-    const response = await fetchImpl(harnessUrl, { method: "GET", signal: AbortSignal.timeout(1500) });
-    if (response?.ok) return true;
-    // dsh >= 0.1.2 gates the browser index behind a per-boot launch token
-    // (HTTP 401 with a fixed body) while /api and the mux stay open. A 401
-    // carrying that body proves OUR harness is up; anything else is not ready.
-    if (response?.status === 401) {
-      const body = await response.text().catch(() => "");
-      return String(body).includes("dsh web authentication required");
-    }
-    return false;
-  } catch {
-    return false;
-  }
+  return (await detectGeneration(harnessUrl, fetchImpl)) !== "down";
 }
 
 // dsh prints `dsh web: <url>` (token included on gated hosts) once the index

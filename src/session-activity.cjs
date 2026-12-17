@@ -8,6 +8,7 @@ function resultCallId(data) {
   const message = data && data.message;
   const sourceId = message && message.source && message.source.callId;
   if (sourceId) return String(sourceId);
+  if (message?.toolCallId) return String(message.toolCallId);
   const block = Array.isArray(message && message.content)
     ? message.content.find((item) => item && item.type === "tool-result")
     : null;

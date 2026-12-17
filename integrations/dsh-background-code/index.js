@@ -83,7 +83,37 @@ export function gateDispatchLog(session) {
   }
 }
 
+// A persistent PTC worker accepts one program per owner. The 1.5 s job
+// acknowledgement does not release it. Wait outside the hand-off timer so
+// waiting itself cannot start another background job.
+async function reserveWorker(active, owner, signal) {
+  while (active.has(owner)) {
+    signal?.throwIfAborted();
+    const previous = active.get(owner);
+    await new Promise((resolve, reject) => {
+      const cancel = () => {
+        previous.delete(wake);
+        reject(signal.reason);
+      };
+      const wake = () => {
+        signal?.removeEventListener('abort', cancel);
+        resolve();
+      };
+      previous.add(wake);
+      signal?.addEventListener('abort', cancel, { once: true });
+    });
+  }
+  signal?.throwIfAborted();
+  const waiters = new Set();
+  active.set(owner, waiters);
+  return () => {
+    active.delete(owner);
+    for (const wake of waiters) wake();
+  };
+}
+
 export function apply(ctx) {
+  const active = new Map();
   // DSH 0.2.2 gives every PTC executor its own run_code transport, so the call is caught
   // where all of them meet: the tools/execute waterfall around the tool body.
   ctx.on('tools/execute', async (exec, next) => {
@@ -93,11 +123,14 @@ export function apply(ctx) {
     // The body is handed this runner's own signal and hooks through the live execution;
     // the runner reports back through the original hooks, bound here before they change.
     const outer = { ...exec, deferContext: exec.deferContext.bind(exec), concludeTurn: exec.concludeTurn.bind(exec) };
+    const release = ctx.ptcRuntime.retainsState === true
+      ? await reserveWorker(active, exec.agent.id ?? exec.agent, exec.signal) : null;
     try {
       const value = await runBackgroundCode({
         args: exec.arguments,
         exec: outer,
         execute: async (input, context) => {
+          context.signal.throwIfAborted();
           exec.arguments = input;
           // DSH freezes the execution once its result is delivered, which for a handed-off
           // call is the acknowledgement. The body and the wrappers inside this listener
@@ -120,10 +153,18 @@ export function apply(ctx) {
           return result;
         },
         jobValue: (result) => (isToolResult(result) ? result.value : result),
+        onSettled: release,
         jobs: ctx.jobs,
         timeoutMs: Number.isFinite(maxMs) ? Math.min(600000, maxMs) : 600000,
       });
-      return isToolResult(value) ? value : { value };
+      if (isToolResult(value)) return value;
+      // DSH 0.3 only accepts logs, outputTruncated and sandbox. An invalid
+      // acknowledgement hid the job id while its persistent worker stayed busy.
+      const fields = exec.definition?.output?.schema?.properties;
+      if (fields?.logs && !fields.result && value?.result?.job_id) {
+        return { value: { logs: [JSON.stringify(value.result)] } };
+      }
+      return { value };
     } catch (error) {
       if (error?.toolResult) return error.toolResult;
       throw error;

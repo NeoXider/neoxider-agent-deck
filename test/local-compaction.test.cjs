@@ -68,3 +68,85 @@ test("a tool-calling response can never become a local checkpoint", async () => 
   }
   await assert.rejects(new (createCompactionEngine(Base))().summarize({ messages: [] }, { options: { provider: "openai" } }), /tool call instead of summarizing/);
 });
+
+const route = { provider: "strata-local-qwen4", model: "local" };
+const header = { config: route };
+const agent = { session: { requestHeader: () => header } };
+const prefix = {
+  tools: [{ name: "read" }],
+  messages: [
+    { role: "system", content: "unchanged system" },
+    { role: "user", content: "goal" },
+    { role: "tool", content: [{ type: "text", text: "x".repeat(220000) }] },
+  ],
+};
+
+test("local pressure keeps the entire cached prefix and one native checkpoint", async () => {
+  const { createCompactionEngine } = await import("../integrations/dsh-lmstudio-budget/compaction.mjs");
+  const calls = [];
+  const result = { summary: [{ type: "text", text: "goal" }], llmStreamCall: true, usage: { cacheReadTokens: 55000 } };
+  const pruner = { pruneSession() { assert.fail("rewrote a cached tool result"); } };
+  class Base {
+    ctx = { get: () => pruner };
+    config = { modelPolicies: [{ ...route, summarizationProvider: "old", summarizationModel: "old" }] };
+    async compactPressure(owner, next, signal) {
+      this.ctx.get("toolResultPruner")?.pruneSession();
+      return this.summarize(prefix, owner, signal);
+    }
+    async summarize(input) {
+      assert.equal(this.config.modelPolicies[0].summarizationModel, "local");
+      calls.push(input);
+      return result;
+    }
+  }
+  const engine = new (createCompactionEngine(Base))();
+  assert.equal(await engine.compactPressure(agent, header), result);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0], prefix);
+  assert.equal(engine.ctx.get("toolResultPruner"), pruner);
+  assert.equal(engine.config.modelPolicies[0].summarizationModel, "old");
+});
+
+test("overflow recovers in isolated text parts, model switches use the selected route, aborts never replay", async () => {
+  const { createCompactionEngine } = await import("../integrations/dsh-lmstudio-budget/compaction.mjs");
+  const calls = [];
+  class Base {
+    ctx = { get: () => null };
+    config = {};
+    async compactPressure(owner) { return this.summarize(prefix, owner); }
+    async summarize(input) {
+      calls.push([input, this.config.summarizationModel]);
+      if (input === prefix) throw Object.assign(new Error("full"), { code: "CONTEXT_WINDOW_EXCEEDED" });
+      return { summary: [{ type: "text", text: "goal" }], ...route };
+    }
+  }
+  const engine = new (createCompactionEngine(Base))();
+  const result = await engine.summarize(prefix, agent);
+  assert.equal(calls.length, 6);
+  assert.ok(calls.slice(1).every(([input]) => !input.tools));
+  assert.match(result.summary[0].text, /Part 5\/5/);
+  calls.length = 0;
+  await engine.compactPressure(agent, { config: { ...route, model: "next" } });
+  assert.equal(calls.length, 5);
+  assert.ok(calls.every(([, model]) => model === "next"));
+  assert.deepEqual(engine.selectedRoute(agent), route);
+  await assert.rejects(engine.summarize(prefix, agent, AbortSignal.abort()), { name: "AbortError" });
+  assert.equal(calls.length, 5);
+});
+
+test("a mixed tool response cannot be committed and unrelated failures never trigger a replay", async () => {
+  const { createCompactionEngine } = await import("../integrations/dsh-lmstudio-budget/compaction.mjs");
+  let calls = 0;
+  class Base {
+    async summarize() {
+      calls++;
+      if (calls === 1) return { rawOutput: [{ type: "tool-call" }], summary: [{ type: "text", text: "calling" }] };
+      throw new Error("model unavailable");
+    }
+  }
+  const engine = new (createCompactionEngine(Base))();
+  await assert.rejects(engine.summarize(prefix, agent), /model unavailable/);
+  assert.equal(calls, 2);
+  await assert.rejects(engine.summarize(prefix, agent), /model unavailable/);
+  assert.equal(calls, 3);
+});

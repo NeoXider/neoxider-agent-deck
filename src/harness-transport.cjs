@@ -20,8 +20,14 @@ function commandTimeoutMs(line) {
   return /^\s*\/compact(?:\s|$)/i.test(String(line)) ? 600000 : 30000;
 }
 
-// What the readiness probe already established: a gated index answers 401
-// with a fixed body, an old one answers 200.
+// Both launcher and transport must agree. DSH 0.3 serves a localized login
+// page instead of the plain-text challenge. Match its DSH-specific component
+// and form together, since a generic 401 can be an unrelated service.
+function isHarnessChallenge(body) {
+  return body.includes(GATED_BODY_MARKER)
+    || (/<dsh-device-pairing[\s>]/i.test(body) && /<form\b[^>]*\sid=["']token-form["']/i.test(body));
+}
+
 async function detectGeneration(baseUrl, fetchImpl = globalThis.fetch) {
   if (typeof fetchImpl !== "function") return "down";
   const controller = new AbortController();
@@ -34,7 +40,7 @@ async function detectGeneration(baseUrl, fetchImpl = globalThis.fetch) {
     if (response?.ok) return "legacy";
     if (response?.status === 401) {
       const body = await response.text().catch(() => "");
-      if (String(body).includes(GATED_BODY_MARKER)) return "gated";
+      if (isHarnessChallenge(String(body))) return "gated";
     }
     return "down";
   } catch {
@@ -84,6 +90,24 @@ function checkEnvelope(envelope, rpcId, endpoint) {
     throw new Error(error && error.message ? error.message : `Harness rejected ${endpoint}`);
   }
   return result.value;
+}
+
+const catalogEndpoints = new WeakMap();
+async function remoteModelCatalog(remote) {
+  // DSH 0.3 moved the catalog to the settings controller. Only a missing
+  // endpoint warrants trying the other dialect. Never retry provider failures.
+  const current = "models/catalog";
+  const previous = "session/modelCatalog";
+  const endpoint = catalogEndpoints.get(remote) || current;
+  try {
+    return await remote.call(endpoint, {}, 20000);
+  } catch (error) {
+    if (error?.status !== 404) throw error;
+    const alternate = endpoint === current ? previous : current;
+    const value = await remote.call(alternate, {}, 20000);
+    catalogEndpoints.set(remote, alternate);
+    return value;
+  }
 }
 
 function createRemoteTransport({ baseUrl = "http://127.0.0.1:3080", fetchImpl = globalThis.fetch, getLaunchBrowserUrl = () => "" } = {}) {
@@ -155,7 +179,7 @@ function createRemoteTransport({ baseUrl = "http://127.0.0.1:3080", fetchImpl = 
       attempt = await post(endpoint, args, timeoutMs);
     }
     const response = attempt.response;
-    if (!response.ok) throw new Error(`Harness HTTP ${response.status}`);
+    if (!response.ok) throw Object.assign(new Error(`Harness HTTP ${response.status}`), { status: response.status });
     return checkEnvelope(await response.json(), attempt.rpcId, endpoint);
   }
 
@@ -403,6 +427,7 @@ module.exports = {
   isSameHarnessOrigin,
   isStoredSessionRefusal,
   mintBrowserCookie,
+  remoteModelCatalog,
   storedSessionRefusalHolds,
   normalizeHarnessLaunchUrl,
 };

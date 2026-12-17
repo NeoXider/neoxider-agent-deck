@@ -99,6 +99,36 @@ test('a slow run_code is handed to a job whose output is the program value', asy
   assert.deepEqual(JSON.parse(outcome.result), { logs: ['done'], result: 42 });
 });
 
+test('persistent PTC waits through hand-off, isolates owners and drops cancelled waiters', async () => {
+  const { apply } = await import('../integrations/dsh-background-code/index.js');
+  const { ctx, listeners, owner, started } = harness();
+  ctx.ptcRuntime.retainsState = true;
+  ctx.jobs.servesOwner = () => true;
+  apply(ctx);
+  const [{ listener }] = listeners;
+  const order = [];
+  let finish;
+  const definition = { output: { schema: { properties: { logs: { type: 'array' } } } } };
+  const first = await listener(execution({ agent: owner, definition }).exec, () => new Promise(resolve => { finish = resolve; }));
+  assert.deepEqual(Object.keys(first.value), ['logs']);
+  const notice = JSON.parse(first.value.logs[0]);
+  assert.equal(notice.status, 'running');
+  assert.equal(notice.job_id, 'code-1');
+  const submit = (agent, name, signal = new AbortController().signal) =>
+    listener(execution({ agent, signal }).exec, async () => { order.push(name); return toolResult(name); });
+  const waiting = submit({ ...owner }, 'second');
+  const stop = new AbortController();
+  const cancelled = submit(owner, 'cancelled', stop.signal);
+  stop.abort();
+  await assert.rejects(cancelled, { name: 'AbortError' });
+  await submit({ id: 'agent-2' }, 'other');
+  assert.deepEqual(order, ['other']);
+  finish(toolResult('first'));
+  assert.equal((await waiting).value, 'second');
+  assert.deepEqual(order, ['other', 'second']);
+  assert.equal(started.length, 1);
+});
+
 test('a handed-off run_code still completes after DSH freezes its execution', async () => {
   const { apply } = await import('../integrations/dsh-background-code/index.js');
   const { ctx, listeners, owner, started } = harness();

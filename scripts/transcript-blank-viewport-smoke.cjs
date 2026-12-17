@@ -3,7 +3,9 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { app, BrowserWindow, ipcMain } = require('electron');
+const { renderMarkdown } = require('../src/markdown.cjs');
 const root = path.resolve(__dirname, '..');
+require('../src/user-data-migration.cjs').configureProductUserData({ app, env: { WIDGET_SCREENSHOT_PATH: 'transcript' } });
 app.disableHardwareAcceleration();
 const deadline = setTimeout(() => app.exit(1), 60000);
 async function main() {
@@ -11,8 +13,11 @@ async function main() {
   for (const [channel, result] of Object.entries({
     'get-preferences': {}, 'app-info': { version: 'regression' },
     'get-update-state': { status: 'idle' }, 'set-compact-status': {},
+    'get-harness-supervisor-state': {}, 'get-pending-questions': [], 'release-window-surface': null,
+    'get-harness-runtime': {}, 'get-harness-target': {}, 'agent-presets': [],
     'set-last-selected-session': null,
   })) ipcMain.handle(channel, () => result);
+  ipcMain.handle('render-markdown', (_event, text) => renderMarkdown(text));
   const win = new BrowserWindow({ width: 460, height: 640, show: false,
     webPreferences: { preload: path.join(root, 'src/preload.cjs'), contextIsolation: true,
       sandbox: true, offscreen: true, backgroundThrottling: false } });
@@ -79,7 +84,49 @@ async function main() {
   assert.ok(result.bounded, 'Viewport repair must keep DOM window bounded');
   assert.ok(result.errorVisible, 'A model connection error must remain visible at latest');
   await arrivalPhase(win);
+  await toolHistoryPhase(win);
   win.destroy(); clearTimeout(deadline); app.quit();
+}
+
+// A page full of calls collapses into one row. The follow-up pages need to
+// load even when the reader cannot produce a scroll event.
+async function toolHistoryPhase(win) {
+  const tools = Array.from({ length: 539 }, (_, index) => ({
+    role: 'tool', callId: String(index), seq: index + 3, name: 'run_code',
+    isError: true, status: 'error', errorCode: 'PTC_RUNTIME_CONFLICT', result: 'Worker is busy',
+  }));
+  let pages = 0;
+  ipcMain.handle('history', (_event, sessionId, options) => {
+    assert.equal(sessionId, 'tool-history');
+    assert.equal(options.older, true);
+    pages++;
+    const messages = tools.slice(-120 * (pages + 1));
+    if (pages === 4) messages.unshift({ role: 'user', seq: 1, text: 'Question' }, { role: 'assistant', seq: 2, text: 'Reply' });
+    return { messages, revision: String(pages), hasOlder: pages < 4 };
+  });
+  const report = await win.webContents.executeJavaScript(`(async () => {
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    state.historyLoadedSessionId = state.selectedSessionId = 'tool-history';
+    state.historyHasOlder = state.messagesStickToBottom = true;
+    state.harnessOffline = false;
+    renderMessages(${JSON.stringify(tools.slice(-120))});
+    const log = document.querySelector('#messages');
+    for (let i = 0; i < 120 && !log.querySelector('.bubble'); i++) await wait(50);
+    const group = log.querySelector('.tool-group');
+    const summary = group.querySelector('summary').textContent;
+    const collapsed = group.querySelectorAll('.tool-call').length;
+    const chat = [...log.querySelectorAll('.bubble')].map(node => node.textContent);
+    group.open = true;
+    await wait(150);
+    const recent = group.querySelectorAll('.tool-call').length;
+    group.querySelector('.tool-earlier')?.click();
+    return { summary, collapsed, chat, recent, more: group.querySelectorAll('.tool-call').length };
+  })()`);
+  assert.equal(pages, 4);
+  assert.match(report.chat.join(' '), /Question.*Reply/s);
+  assert.match(report.summary, /539 tools.*539 blocked/);
+  assert.deepEqual([report.collapsed, report.recent, report.more], [0, 32, 64]);
+  console.log('tool-only history', JSON.stringify(report));
 }
 
 // The v0.9.23 report: one row at the top of the log, a screen of blank spacer under it, and

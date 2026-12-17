@@ -1,17 +1,23 @@
 # Background code for DSH
 
-Local integration for DSH 0.2.2. It connects `run_code` calls to DSH's native
+Local integration for DSH 0.2.2 and 0.3. It connects `run_code` calls to DSH's native
 job registry without replacing sandbox policy, approval, nested tool dispatch, or
 the code interpreter. Since DSH 0.2.2 every PTC executor owns its own `run_code`
 transport, so the integration listens on the shared `tools/execute` waterfall
 instead of wrapping one process-wide transport, which DSH no longer exposes.
 
 Calls that finish within 1.5 seconds return normally. Longer calls return
-`result.job_id`; the same execution continues once in the background. The native
+`result.job_id` on 0.2 or a JSON acknowledgement with `job_id` in the output
+logs on 0.3. The same execution continues once in the background. The native
 `tool-jobs` completion notice reaches the owning agent, and wakes an idle agent
 subject to its configured consecutive-wake budget (three by default).
 `job_output` collects the result; `job_kill` cancels it. Short calls leave no jobs
 in the registry. Final retained output is capped at 32,000 UTF-8 bytes.
+
+On persistent PTC runtimes a second program from the same agent waits for the
+first program to settle, even after a background hand-off. Cancelling a waiting
+call removes it without running its code. Other agents and nonpersistent
+runtimes can continue in parallel.
 
 A handed-off program outlives the step that started it, and DSH 0.2.2 is not built
 for that in two ways the integration works around:

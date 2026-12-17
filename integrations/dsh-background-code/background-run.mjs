@@ -82,6 +82,7 @@ export async function runBackgroundCode({
   exec,
   execute,
   jobs,
+  onSettled,
   // What a finished job reports: DSH 0.2.2's tools/execute hands back a whole tool
   // result, of which only the value is the program's output.
   jobValue = (value) => value,
@@ -118,7 +119,7 @@ export async function runBackgroundCode({
 
   // Convert all execution failures into data immediately, so detaching never
   // leaves a rejected promise without a handler.
-  const done = execution.then(
+  const done = execution.finally(() => onSettled?.()).then(
     (value) => {
       settled = { status: "completed", value };
       // DSH 0.1.7+ delivers a finished job's payload through `result` (read

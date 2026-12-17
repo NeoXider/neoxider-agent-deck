@@ -9,6 +9,7 @@ const path = require("node:path");
 const http = require("node:http");
 const { spawn } = require("node:child_process");
 const { pathToFileURL } = require("node:url");
+const { createRequire } = require("node:module");
 
 const integration = (name) => pathToFileURL(path.join(__dirname, "..", "integrations", name, "index.js")).href;
 const MARK = "SMOKE_MARK_7f3c";
@@ -31,7 +32,7 @@ function chunk(delta, finish = null) {
 }
 const text = (content) => (typeof content === "string" ? content : (content || []).map((part) => part.text || "").join(""));
 
-function scriptedModel(scenario, file, results) {
+function scriptedModel(scenario, file, results, usesInspect) {
   return http.createServer(async (req, res) => {
     let body = "";
     for await (const data of req) body += data;
@@ -44,7 +45,10 @@ function scriptedModel(scenario, file, results) {
     results.conversation = input.messages.filter((message) => message.role !== "system").map((message) => text(message.content)).join("\n");
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     const reply = (delta, finish) => res.end(`${chunk(delta)}${chunk({}, finish)}data: [DONE]\n\n`);
-    const call = (name, args) => reply({ role: "assistant", tool_calls: [{ index: 0, id: `call_${toolResults.length}`, type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
+    const call = (name, args) => {
+      if (usesInspect && name === "run_code") args.code = `inspect(JSON.stringify(await (async () => { ${args.code} })()))`;
+      return reply({ role: "assistant", tool_calls: [{ index: 0, id: `call_${toolResults.length}`, type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
+    };
     if (scenario === "text-call") return toolResults.length === 0 ? reply({ role: "assistant", content: WRITTEN_UNKNOWN }, "stop") : reply({ role: "assistant", content: "done" }, "stop");
     if (toolResults.length === 0) {
       const program = PROGRAMS[scenario];
@@ -62,13 +66,21 @@ function scriptedModel(scenario, file, results) {
 async function run(entry, home, scenario) {
   const file = path.join(home, "work", "notes.txt");
   const results = [];
-  const model = scriptedModel(scenario, file, results);
-  await new Promise((resolve) => model.listen(0, "127.0.0.1", resolve));
   const overlay = path.join(home, "smoke.patch.yml");
+  // The headless profile renamed both executor rows in DSH 0.3.
+  let family = "tool-executor";
+  try {
+    createRequire(path.resolve(entry)).resolve("@deepseek-ai/dsh-tool-registry-ptc");
+    family = "tool-registry";
+  } catch (error) {
+    if (error.code !== "MODULE_NOT_FOUND") throw error;
+  }
+  const model = scriptedModel(scenario, file, results, family === "tool-registry");
+  await new Promise((resolve) => model.listen(0, "127.0.0.1", resolve));
   fs.writeFileSync(overlay, [
     // run_code comes from the PTC executor, and a scope holds one executor.
-    "- id: tool-executor-native\n  disabled: true",
-    "- id: tool-executor-ptc\n  disabled: false",
+    `- id: ${family}-native\n  disabled: true`,
+    `- id: ${family}-ptc\n  disabled: false`,
     `- id: llm-pi-ai\n  config:\n    providers:\n      smoke:\n        api: openai-completions\n        baseURL: http://127.0.0.1:${model.address().port}/v1\n        apiKeyEnv: DECK_SMOKE_KEY\n        compat: { supportsDeveloperRole: false, supportsReasoningEffort: false, supportsStrictMode: false }\n        models:\n          - { id: smoke, name: smoke, contextWindow: 100000, input: [text], reasoningEfforts: false }`,
     "- id: agent-default-model\n  config:\n    provider: smoke\n    model: smoke",
     `- insert:\n    - id: neoxider-background-code\n      name: '${integration("dsh-background-code")}'\n    - id: neoxider-tool-call-recovery\n      name: '${integration("dsh-tool-call-recovery")}'`,
@@ -104,10 +116,14 @@ async function main() {
     const value = (results) => results.conversation || "";
 
     let results = await run(entry, home, "background");
-    assert.match(results[0], /"status": "running"/, "a long run_code becomes a job");
+    assert.match(results[0], /"status":\s*"running"/, "a long run_code becomes a job");
     assert.equal(job(results).status, "completed", `the job keeps its value after the hand-off: ${job(results).detail}`);
-    // The program's own value, as the job serialized it: `return { ok: 1 }` reads `{"ok":1}`.
-    assert.match(value(results), /\\?"result\\?":\{\\?"ok\\?":1\}/, `the job's value reaches the model: ${value(results).slice(-1500)}`);
+    // DSH 0.3 delivers the inspected value in the program's logs. Older
+    // versions carry it in result or in the inline completion notice.
+    const text = JSON.parse(results.at(-1)).text;
+    const payload = text?.startsWith("{") ? JSON.parse(text) : null;
+    if (payload?.logs?.length) assert.deepEqual(JSON.parse(payload.logs.join("").trim()), { ok: 1 });
+    else assert.match(value(results), /\\?"result\\?":\{\\?"ok\\?":1\}/, "the job's value reaches the model");
     console.log("ok background: the handed-off job completes with its value");
 
     results = await run(entry, home, "background-nested");

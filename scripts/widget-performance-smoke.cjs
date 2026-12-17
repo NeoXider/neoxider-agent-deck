@@ -2,10 +2,17 @@ const { app, BrowserWindow, ipcMain } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
+// Keep Chromium caches separate from a running Deck and other Electron tests.
+require('../src/user-data-migration.cjs').configureProductUserData({ app, env: { WIDGET_SCREENSHOT_PATH: 'performance' } });
 app.disableHardwareAcceleration();
 const deadline = setTimeout(() => app.exit(1), 60000);
 app.whenReady().then(async () => {
-  for (const [channel, value] of Object.entries({ 'get-preferences': {}, 'app-info': { version: 'test' }, 'get-update-state': {}, 'set-compact-status': {}, 'set-last-selected-session': null, history: { messages: [] } })) ipcMain.handle(channel, () => value);
+  for (const [channel, value] of Object.entries({
+    'get-preferences': {}, 'app-info': { version: 'test' }, 'get-update-state': {},
+    'get-harness-supervisor-state': {}, 'get-pending-questions': [], 'release-window-surface': null,
+    'get-harness-runtime': {}, 'get-harness-target': {}, 'agent-presets': [],
+    'set-compact-status': {}, 'set-last-selected-session': null, history: { messages: [] },
+  })) ipcMain.handle(channel, () => value);
   const win = new BrowserWindow({ show: false, width: 420, height: 640, webPreferences: {
     preload: path.join(__dirname, '../src/preload.cjs'), sandbox: true, contextIsolation: true, offscreen: true, backgroundThrottling: false,
   } });
@@ -46,7 +53,7 @@ app.whenReady().then(async () => {
     return { p95ResizeMs: timings[94], totalResizeMs: timings.reduce((a,b) => a+b, 0),
       addedNodes: document.querySelectorAll('*').length - baselineNodes,
       measureNodes: document.querySelectorAll('textarea[aria-hidden="true"]').length,
-      shortHeight, longHeight, restoredHeight, selection, scrollable };
+      viewportHeight: window.innerHeight, shortHeight, longHeight, restoredHeight, selection, scrollable };
   })()`);
   const sample = await debug.sendCommand('HeapProfiler.stopSampling');
   const allocations = [];
@@ -56,7 +63,8 @@ app.whenReady().then(async () => {
   result.allocations = allocations.sort((a,b) => b.bytes-a.bytes).slice(0, 8);
   assert.equal(result.shortHeight, 34);
   assert.equal(result.restoredHeight, 34);
-  assert.ok(result.longHeight > 34 && result.longHeight <= 640 / 3);
+  // With display scaling the actual CSS viewport can differ from the requested window size.
+  assert.ok(result.longHeight > 34 && result.longHeight <= Math.floor(result.viewportHeight / 3));
   assert.deepEqual(result.selection, [2, 6]);
   assert.equal(result.scrollable, true);
   assert.equal(result.measureNodes, 1);

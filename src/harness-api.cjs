@@ -7,6 +7,7 @@ const {
   commandTimeoutMs,
   createRemoteTransport,
   detectGeneration,
+  remoteModelCatalog,
   isStoredSessionRefusal,
   storedSessionRefusalHolds,
 } = require("./harness-transport.cjs");
@@ -471,9 +472,8 @@ class HarnessApi {
   async models(sessionId) {
     const remote = await this.ensureRemote();
     if (remote) {
-      // The catalog is host-wide, but current comes from this session's durable projection.
       const [value, snapshot] = await Promise.all([
-        remote.call("session/modelCatalog", {}, 20000),
+        remoteModelCatalog(remote),
         sessionId ? this.remoteChannelFirstFrame(remote, "session/follow", {
           request: { address: this.sessionAddress(sessionId), maxMessages: 1 },
         }).catch(() => null) : null,

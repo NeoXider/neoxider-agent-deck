@@ -689,6 +689,8 @@ body[data-chat-state="tool"] .widget-shell::after { animation:chat-glow-breathe 
 .question-handoff-button:focus-visible { outline:2px solid var(--theme-accent,#49e7c6); outline-offset:2px; }
 .tool-group[open] > summary .tool-chevron { transform:rotate(180deg); }
 .tool-group-body { padding:2px 6px 2px; }
+.tool-earlier { display:block; margin:4px auto 8px; padding:5px 10px; font-size:12px; color:var(--mint); background:transparent; border:0; cursor:pointer; }
+.tool-earlier:hover { text-decoration:underline; }
 .tool-group-body > .tool-call { max-width:100%; margin-bottom:5px; background:rgba(255,255,255,.02); }
 .tool-group-body > .tool-call.nested { margin-left:12px; }
 /* Markdown typography: headings by weight and size rather than colour, a close reading
@@ -1188,7 +1190,7 @@ input[type="range"] { -webkit-user-drag:none; touch-action:none; }
 .side-left .orb-history-button { right:auto; left:75px; }
 /* The count sits on the satellite's outer shoulder, away from the face it would cover. */
 .side-left .orb-panel-count { right:-9px; left:auto; }
-.mode-orb:not(.pointer-away) .orb-mode:has(.orb-avatar:hover) .orb-history-button, body:not(.pointer-away) .orb-history-button:hover, .orb-history-button:focus-visible, .orb-history-open .orb-history-button, .orb-reply-open .orb-history-button, .orb-has-badge .orb-history-button { opacity:1; visibility:visible; transform:none; transition-delay:0s; }
+.mode-orb:not(.pointer-away) .orb-mode:has(.orb-avatar:hover) .orb-history-button, body:not(.pointer-away) .orb-history-button:hover, .mode-orb .orb-mode:has(> button:focus-visible) .orb-history-button, .orb-history-button:focus-visible, .orb-history-open .orb-history-button, .orb-reply-open .orb-history-button, .orb-has-badge .orb-history-button { opacity:1; visibility:visible; transform:none; transition-delay:0s; }
 .orb-history-button::before { content:""; position:absolute; z-index:-1; inset:0; border:1px solid color-mix(in srgb,var(--orb-ring-primary) 34%,transparent); border-radius:50%; background:var(--surface-2); box-shadow:0 0 0 2px #0b0e16; pointer-events:none; transition:border-color .2s ease,background .2s ease; }
 .orb-history-button::after { content:""; position:absolute; inset:0; padding:1px; border-radius:50%; background:conic-gradient(from 0deg,var(--orb-ring-primary),transparent 22%,var(--orb-ring-secondary) 52%,transparent 76%,var(--orb-ring-primary)); mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0); mask-composite:exclude; opacity:0; pointer-events:none; transition:opacity .35s ease; }
 .mode-orb:is(.state-working,.state-waiting,.activity-thinking,.activity-writing,.activity-tool):not(.state-offline) .orb-history-button::after { opacity:.92; animation:orb-ring-turn 3.4s linear infinite; }
@@ -1202,7 +1204,7 @@ input[type="range"] { -webkit-user-drag:none; touch-action:none; }
 .side-left .orb-feed-button { right:auto; left:76px; }
 .side-left .orb-dock-button { right:auto; left:28px; }
 .side-left .orb-dock-button .ui-icon { transform:scaleX(-1); }
-.mode-orb:not(.pointer-away) .orb-mode:has(.orb-avatar:hover) .orb-satellite, body:not(.pointer-away) .orb-satellite:hover, .orb-satellite:focus-visible { opacity:1; visibility:visible; transform:none; transition-delay:0s; }
+.mode-orb:not(.pointer-away) .orb-mode:has(.orb-avatar:hover) .orb-satellite, body:not(.pointer-away) .orb-satellite:hover, .mode-orb .orb-mode:has(> button:focus-visible) .orb-satellite, .orb-satellite:focus-visible { opacity:1; visibility:visible; transform:none; transition-delay:0s; }
 .orb-satellite:hover { color:white; background:var(--surface-3); }
 .orb-satellite:active { transform:scale(.86); transition-duration:.08s; }
 .orb-feed-button[aria-pressed="true"] { border-color:color-mix(in srgb,var(--mint) 60%,transparent); color:var(--mint); }
@@ -1214,7 +1216,7 @@ input[type="range"] { -webkit-user-drag:none; touch-action:none; }
 .mode-edge .edge-to-orb { position:fixed; z-index:8; top:2px; right:1px; width:26px; height:26px; display:grid; place-items:center; padding:0; border:0; border-radius:50%; background:transparent; cursor:pointer; opacity:0; visibility:hidden; transform:translateX(10px) scale(.4); transition:opacity .16s ease,transform .32s cubic-bezier(.3,1.5,.5,1),visibility 0s linear .32s; }
 .side-left.mode-edge .edge-to-orb { right:auto; left:1px; transform:translateX(-10px) scale(.4); }
 .mode-edge .edge-to-orb img { width:22px; height:22px; object-fit:contain; filter:drop-shadow(0 0 4px var(--edge-primary,#49e7c6)) drop-shadow(0 3px 4px rgba(0,0,0,.5)); pointer-events:none; transition:transform .2s cubic-bezier(.3,1.5,.5,1); }
-.mode-edge:has(.edge-mode.edge-hit-active) .edge-to-orb, .mode-edge .edge-to-orb:focus-visible { opacity:1; visibility:visible; transform:none; transition-delay:0s; }
+.mode-edge:has(.edge-mode.edge-hit-active) .edge-to-orb, .mode-edge .edge-mode:focus-visible + .edge-to-orb, .mode-edge .edge-to-orb:focus-visible { opacity:1; visibility:visible; transform:none; transition-delay:0s; }
 .mode-edge .edge-to-orb:hover img { transform:translateY(-2px) scale(1.12); }
 /* The collapsed orb says everything it needs to with a circle and one number. The badge
    uses tabular figures so 1 -> 2 does not nudge the glyph sideways. */
@@ -1552,6 +1554,8 @@ body.screenshot-backdrop-black { background:#05070a !important; }
 body.screenshot-backdrop-white { background:#f4f7fb !important; }
 .transcript-spacer { width:100%; flex:none; }
 .transcript-window-edge { padding:8px 4px; color:var(--dim); font-size:11.5px; text-align:center; }
+button.transcript-window-edge { align-self:center; border:0; background:transparent; cursor:pointer; }
+button.transcript-window-edge:hover { color:var(--mint); text-decoration:underline; }
 body.screenshot-backdrop-checkerboard { background:conic-gradient(#eef2f7 25%,#242a35 0 50%,#eef2f7 0 75%,#242a35 0) 0 0 / 18px 18px !important; }
 
 .context-compaction { display:flex; align-items:center; flex:none; gap:10px; width:100%; min-width:0; margin:10px 0; padding:4px 2px; color:var(--muted); }

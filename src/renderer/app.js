@@ -89,6 +89,8 @@ const state = {
   compactReplyBusy: false,
   compactReplyError: "",
   compactSessionSignature: "",
+  compactRowsCache: null,
+  liveSessionListDirty: false,
   compactStatusDomSignature: "",
   compactStatusIpcSignature: "",
   compactStatusExpanded: false,
@@ -636,7 +638,15 @@ function recentCompactSessions() {
 
 function renderCompactSessions() {
   const root = $("#orbSessionList");
+  // A dashboard refresh replaces the rows. Live status changes and inline
+  // renames invalidate the list separately, while text deltas leave it intact.
+  const cached = state.compactRowsCache;
+  const source = state.dashboard?.sessions;
+  if (cached && cached.source === source && state.compactSessionSignature
+      && cached.replyId === state.compactReplySessionId && cached.open === state.compactReplyOpen
+      && root.childElementCount) return cached.rows;
   const sessions = recentCompactSessions();
+  state.compactRowsCache = { source, rows: sessions, replyId: state.compactReplySessionId, open: state.compactReplyOpen };
   const signature = JSON.stringify([
     state.compactReplySessionId,
     state.compactReplyOpen,
@@ -2219,6 +2229,7 @@ function canPatchSessionGroups(root, groups, { picker = false } = {}) {
 }
 
 function renderSessions() {
+  state.liveSessionListDirty = false;
   // Every refresh lands here; the preset chip reads the selected chat's row (preset-picker.js).
   globalThis.renderPresetButton?.();
   const root = $("#sessions");
@@ -2357,7 +2368,8 @@ function renderReasoning() {
   const currentEffortIndex = efforts.findIndex(effort => effort.id === (selectedId || model?.reasoning?.defaultEffort));
   $("#reasoningButton").dataset.intensity = reasoningIntensity(currentEffortIndex, efforts.length);
   const root = $("#reasoningOptions");
-  const signature = JSON.stringify([effectiveModelSelection()?.provider, model?.id, model?.name, efforts, selectedId, autoLabel]);
+  const missing = !model && !modelCount() ? state.modelLoadState : null;
+  const signature = JSON.stringify([effectiveModelSelection()?.provider, model?.id, model?.name, efforts, selectedId, autoLabel, missing]);
   if (root.dataset.signature === signature) return;
   root.dataset.signature = signature;
   root.replaceChildren();
@@ -2371,7 +2383,7 @@ function renderReasoning() {
   copy.setAttribute("aria-label", "Choose model");
   const title = document.createElement("strong");
   const subtitle = document.createElement("small");
-  subtitle.textContent = model?.name || model?.id || "Model";
+  subtitle.textContent = missing === "error" ? "Click to retry" : model?.name || model?.id || "Model";
   const reset = document.createElement("button");
   reset.type = "button";
   reset.className = "reasoning-reset";
@@ -2392,7 +2404,9 @@ function renderReasoning() {
   const paint = (automatic = false) => {
     const effort = efforts[Number(range.value)];
     const label = effort?.name || effort?.id || "Auto";
-    title.textContent = efforts.length ? (automatic ? autoLabel : label) : "No thinking modes";
+    title.textContent = efforts.length ? (automatic ? autoLabel : label)
+      : missing === "error" ? "Models unavailable"
+      : missing === "loading" ? "Loading models…" : "No thinking modes";
     range.setAttribute("aria-valuetext", automatic ? autoLabel : label);
     const intensity = reasoningIntensity(Number(range.value), efforts.length);
     const previousIntensity = track.dataset.intensity;
@@ -2656,6 +2670,7 @@ async function loadModels({ force = false, timeoutMs = 25000 } = {}) {
       state.modelCatalog = catalog;
       if (!state.automaticModelRoute) state.pendingSelection = catalog.current || state.pendingSelection;
       state.modelLoadState = "ready";
+      if (state.avatarMode === "error" && state.avatarLabel === "models unavailable") setAvatar("idle");
     } catch {
       if (requestSequence !== state.modelsRequestSequence || sessionId !== state.selectedSessionId) return;
       state.modelLoadState = "error";
@@ -3868,7 +3883,7 @@ function createActivityRun(run) {
   const running = run.some((message) => message.status === "running");
   const group = document.createElement("details");
   group.className = `tool-group${allFailed ? " failed" : ""}${partialFailure ? " partial-failure" : ""}${running ? " running" : ""}`;
-  group.dataset.toolKey = `group:${run.map((message) => message.callId || message.seq || message.name || "tool").join("|")}`;
+  group.dataset.toolKey = `group:${run[0].callId || run[0].seq || run[0].name || "tool"}`;
   const summary = document.createElement("summary");
   summary.append(createIcon("command"));
   const identity = document.createElement("span");
@@ -3886,13 +3901,41 @@ function createActivityRun(run) {
         ? `${toolCount - failedCount} completed · ${failedCount} failed`
         : "completed";
   meta.textContent = names ? `${names} · ${statusText}` : statusText;
+  const conflicts = run.filter(message => message.errorCode === "PTC_RUNTIME_CONFLICT").length;
+  if (conflicts) {
+    meta.textContent = `PTC busy · ${conflicts} blocked · ${statusText}`;
+    meta.title = "Another run_code is still using this session. Check the running job before retrying.";
+  }
   identity.append(label, meta);
   summary.append(identity);
   if (waitingQuestion) summary.append(createQuestionHandoffButton());
   summary.append(createIcon("chevron", "ui-icon tool-chevron"));
   const body = document.createElement("div");
   body.className = "tool-group-body";
-  for (const message of run) body.append(createToolCard(message));
+  // Keep the summary cheap even after hundreds of retries. Materialize
+  // recent calls first and keep older inputs and results within reach.
+  const batchSize = 32;
+  if (toolCount <= batchSize) {
+    for (const message of run) body.append(createToolCard(message));
+  } else {
+    let end = toolCount;
+    const earlier = document.createElement("button");
+    earlier.type = "button";
+    earlier.className = "tool-earlier";
+    const reveal = () => {
+      const start = Math.max(0, end - batchSize);
+      const cards = run.slice(start, end).map(createToolCard);
+      earlier.remove();
+      body.prepend(...cards);
+      end = start;
+      if (end) {
+        earlier.textContent = `Show ${Math.min(batchSize, end)} earlier calls (${end} remaining)`;
+        body.prepend(earlier);
+      }
+    };
+    earlier.addEventListener("click", reveal);
+    group.addEventListener("toggle", () => { if (group.open && end === toolCount) reveal(); });
+  }
   group.append(summary, body);
   return group;
 }
@@ -4317,6 +4360,7 @@ function transcriptCache() {
 }
 
 function messageSignature(message) {
+  if (message.toolRun) return message.toolRun.map(messageSignature).join("|");
   return JSON.stringify([
     message.role,
     message.command || "",
@@ -4327,6 +4371,7 @@ function messageSignature(message) {
     message.text || "",
     message.arguments || "",
     message.result || "",
+    message.errorCode || "",
     message.beforeTokens ?? null,
     message.afterTokens ?? null,
     Boolean(message.estimated),
@@ -5614,6 +5659,7 @@ function scheduleTranscriptViewportRepair() {
   transcriptViewportRepairFrame = requestAnimationFrame(() => {
     transcriptViewportRepairFrame = 0;
     fillTranscriptViewport();
+    if (state.windowMode === "full" && !state.historyOlderLoading) fillShortHistory();
   });
 }
 
@@ -5735,10 +5781,15 @@ function transcriptSpacer(height, label) {
 }
 
 function transcriptWindowEdge(text) {
-  const edge = document.createElement("div");
+  const canLoad = transcriptViewStart === 0 && state.historyHasOlder;
+  const edge = document.createElement(canLoad ? "button" : "div");
   edge.className = "transcript-window-edge";
-  edge.setAttribute("aria-hidden", "true");
-  edge.textContent = text;
+  if (canLoad) {
+    edge.type = "button";
+    edge.disabled = state.historyOlderLoading;
+    edge.addEventListener("click", () => { olderHistoryRetryAt = 0; void loadOlderHistory(); });
+  } else edge.setAttribute("aria-hidden", "true");
+  edge.textContent = canLoad && !edge.disabled ? "Load older messages" : text;
   return edge;
 }
 
@@ -6133,12 +6184,32 @@ function historyWouldRegress(previous, incoming) {
   return next > 0 && next < tail(previous);
 }
 
+// A collapsed run occupies one row in the log. Counting every call against
+// the window pushed the entire conversation behind a single folded group.
+function transcriptRows(messages) {
+  if (!Array.isArray(messages)) return [];
+  if (messages.length <= 32) return messages;
+  let rows;
+  let from = 0;
+  for (let i = 0; i < messages.length;) {
+    if (messages[i].role !== "tool" || messages[i].toolRun) { i++; continue; }
+    const start = i;
+    while (i < messages.length && messages[i].role === "tool" && !messages[i].toolRun) i++;
+    if (i - start <= 32) continue;
+    rows ||= [];
+    for (; from < start; from++) rows.push(messages[from]);
+    rows.push({ role: "tool", seq: messages[i - 1].seq, callId: messages[start].callId, toolRun: messages.slice(start, i) });
+    from = i;
+  }
+  return rows ? rows.concat(messages.slice(from)) : messages;
+}
+
 function renderMessages(messages) {
   const root = $("#messages");
   const previousTop = root.scrollTop;
   let wasPinned = state.messagesStickToBottom;
   const anchor = transcriptViewSessionId === state.selectedSessionId ? captureTranscriptAnchor(root) : null;
-  state.currentMessages = Array.isArray(messages) ? messages : [];
+  state.currentMessages = transcriptRows(messages);
   reconcilePendingSends(state.selectedSessionId, state.currentMessages);
   const pendingSends = visiblePendingSendsFor();
   // Not `window`: that name shadowed the global for the rest of the hottest function in
@@ -6149,7 +6220,7 @@ function renderMessages(messages) {
   const liveAssistant = view.latest ? liveAssistantSnapshot() : null;
   const steering = view.latest ? steeringPromptsFor() : [];
   const awaitingHistory = transcriptAwaitingHistory();
-  const signature = `${state.selectedSessionId || "new"}::${awaitingHistory ? "loading" : "loaded"}::${view.start}:${view.end}:${view.total}::${visibleMessages.map(messageSignature).join("|")}::steering:${steering.map((item) => JSON.stringify([item.id, item.preview, item.text])).join("|")}::pending:${pendingSends.map(item => item.id + item.status).join("|")}`;
+  const signature = `${state.selectedSessionId || "new"}::${awaitingHistory ? "loading" : "loaded"}::${view.start}:${view.end}:${view.total}:${state.historyHasOlder}:${state.historyOlderLoading}::${visibleMessages.map(messageSignature).join("|")}::steering:${steering.map((item) => JSON.stringify([item.id, item.preview, item.text])).join("|")}::pending:${pendingSends.map(item => item.id + item.status).join("|")}`;
   const previousSignature = state.historySignature;
   const changed = Boolean(previousSignature && signature !== previousSignature);
   const unchanged = root.dataset.rendered === "true" && signature === previousSignature;
@@ -6202,7 +6273,7 @@ function renderMessages(messages) {
           signature: run.map(messageSignature).join("|"),
           count: run.length,
           msgIndex: start,
-          build: () => createActivityRun(run),
+          build: () => createActivityRun(message.toolRun || run),
         });
         continue;
       }
@@ -6517,7 +6588,8 @@ async function loadOlderHistory() {
     state.historyBusy = false;
     state.historyHasOlder = Boolean(view.hasOlder);
     if (view.revision !== null && view.revision !== undefined) state.historyLoadedRevision = view.revision;
-    const added = prependedMessageCount(before, view.messages);
+    const rows = transcriptRows(view.messages);
+    const added = prependedMessageCount(before, rows);
     if (transcriptViewSessionId === sessionId && added > 0) {
       transcriptViewStart += added;
       transcriptViewEnd += added;
@@ -6525,7 +6597,7 @@ async function loadOlderHistory() {
       transcriptSeenTotal += added;
     }
     state.historyOlderLoading = false;
-    renderMessages(view.messages);
+    renderMessages(rows);
     rememberSessionView(sessionId);
     if (added > 0) growTranscriptWindowUp(transcriptFollowing());
     return "applied";
@@ -6550,8 +6622,10 @@ function prependedMessageCount(before, after) {
 
 // A loaded range shorter than the log leaves nothing to scroll, so the next page comes at once.
 function fillShortHistory() {
-  if (!state.historyHasOlder || typeof requestAnimationFrame !== "function") return;
+  if (!state.historyHasOlder || state.historyOlderLoading || typeof requestAnimationFrame !== "function") return;
+  const sessionId = state.selectedSessionId;
   requestAnimationFrame(() => {
+    if (state.selectedSessionId !== sessionId || state.windowMode !== "full" || state.historyOlderLoading) return;
     const root = $("#messages");
     if (root?.clientHeight > 0 && root.scrollHeight <= root.clientHeight + 8 && transcriptViewStart === 0) void loadOlderHistory();
   });
@@ -6740,6 +6814,10 @@ function updateLiveSessionState(sessionId, running, activity = null, stateName =
   syncChatVisualState();
   const session = state.dashboard?.sessions?.find((item) => item.sessionId === sessionId);
   if (session) {
+    if (session.running !== Boolean(running) || (stateName && session.state !== stateName)) {
+      state.liveSessionListDirty = true;
+      state.compactRowsCache = null;
+    }
     session.running = Boolean(running);
     session.activity = activity;
     if (stateName) session.state = stateName;
@@ -6771,8 +6849,11 @@ let livePaintFrame = null;
 
 function paintLiveState() {
   livePaintFrame = null;
-  renderSessions();
-  renderSessionToolbar();
+  // Activity text belongs to the stream, not to the session cards or title.
+  if (state.liveSessionListDirty) {
+    renderSessions();
+    renderSessionToolbar();
+  }
   const session = selectedSessionRow();
   const stream = state.liveStreamsBySession.get(state.selectedSessionId);
   const activity = session?.activity || (stream?.active ? stream.activity : null);
@@ -7594,7 +7675,10 @@ async function startHarnessFromBanner() {
     await refresh({ afterCurrent: true });
     if (!state.dashboard?.harness && !state.harnessDegraded) throw new Error("Harness started but is not responding yet");
   } catch (error) {
-    state.harnessStartError = String(error?.message || "Harness could not be started");
+    const reason = String(error?.message || "Harness could not be started").replace(/^Error invoking remote method ['"][^'"]+['"]: (?:Error: )?/, "");
+    state.harnessStartError = /before the startup timeout/i.test(reason)
+      ? "Harness is taking longer than expected. Retry to check again or open the startup log."
+      : reason;
     label.textContent = state.harnessStartError;
     button.textContent = "Retry";
   } finally {

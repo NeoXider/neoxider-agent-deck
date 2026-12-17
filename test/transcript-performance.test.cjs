@@ -92,7 +92,7 @@ function harness() {
     const TRANSCRIPT_PROGRAMMATIC_SCROLL_MS = 250;
     let transcriptSilentGrow = false;
     let transcriptPreviewCache = { source: [], messages: [] };
-    ${["transcriptWindow", "transcriptAtLatest", "transcriptFollowing", "transcriptReaderAtFoot", "messagesNearBottom", "noteTranscriptSeen", "observeTranscriptRows", "transcriptHiddenNewerCount", "transcriptArrivedCount", "jumpToLatestTranscript", "growTranscriptWindowUp", "growTranscriptWindowDown", "settleTranscriptScroll", "maybeGrowTranscriptWindow", "transcriptSpacer", "transcriptWindowEdge", "rememberTranscriptRowHeights", "visibleMessagePreviews", "boundedMessagePreviews", "messagePreviewBytes", "messageSignature", "messageBlockKey", "transcriptCache", "commandResultName", "renderMessages", "releaseMessageScrollPin", "transcriptViewportScale", "captureTranscriptAnchor", "restoreTranscriptAnchor", "rememberTranscriptReadingPosition"].map(declaration).join("\n")}
+    ${["transcriptRows", "transcriptWindow", "transcriptAtLatest", "transcriptFollowing", "transcriptReaderAtFoot", "messagesNearBottom", "noteTranscriptSeen", "observeTranscriptRows", "transcriptHiddenNewerCount", "transcriptArrivedCount", "jumpToLatestTranscript", "growTranscriptWindowUp", "growTranscriptWindowDown", "settleTranscriptScroll", "maybeGrowTranscriptWindow", "transcriptSpacer", "transcriptWindowEdge", "rememberTranscriptRowHeights", "visibleMessagePreviews", "boundedMessagePreviews", "messagePreviewBytes", "messageSignature", "messageBlockKey", "transcriptCache", "commandResultName", "renderMessages", "releaseMessageScrollPin", "transcriptViewportScale", "captureTranscriptAnchor", "restoreTranscriptAnchor", "rememberTranscriptReadingPosition"].map(declaration).join("\n")}
   `, context);
   return { context, root, state, builds: () => builds, run: code => vm.runInContext(code, context) };
 }
@@ -283,6 +283,24 @@ test("tool runs are never cut by the window boundary", () => {
   const groups = app.root.nodes.filter((node) => node.messages);
   assert.equal(groups.length, 1, "the run split by the initial window stays one card");
   assert.equal(groups[0].messages.length, 3);
+});
+
+test("a growing run of hundreds of failed calls keeps the prompt and replies inside the window", () => {
+  const app = harness();
+  const chat = [{ role: "user", seq: 1, text: "My question" }, { role: "assistant", seq: 2, text: "First answer" }];
+  for (let i = 0; i < 539; i++) chat.push({ role: "tool", name: "run_code", seq: i + 3, callId: String(i), isError: true });
+  app.context.chat = chat;
+  app.run("renderMessages(chat)");
+  assert.equal(app.run("transcriptViewStart"), 0);
+  assert.equal(app.root.nodes[0].message.text, "My question");
+  assert.equal(app.root.nodes[1].message.text, "First answer");
+  assert.equal(app.root.nodes[2].messages.length, 539);
+  app.run("renderMessages(state.currentMessages)");
+  assert.equal(app.root.nodes[2].messages.length, 539);
+  chat.push({ role: "tool", name: "run_code", seq: 542, callId: "539", status: "running" });
+  app.run("renderMessages(chat)");
+  assert.equal(app.root.nodes[2].messages.length, 540);
+  assert.equal(app.root.nodes[0].message.text, "My question");
 });
 
 test("a long streaming answer continues updating past the markdown limit with bounded DOM text", () => {

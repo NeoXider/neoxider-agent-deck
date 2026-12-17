@@ -238,14 +238,17 @@ function toolMessagesFromHistory(entries) {
     const resultBlock = resultData.message && Array.isArray(resultData.message.content)
       ? resultData.message.content.find((block) => block && block.type === "tool-result")
       : null;
-    const isError = Boolean(resultData.isError || resultData.error || resultBlock?.isError);
-    const outputBlocks = resultBlock?.content || resultData.content || [];
+    // DSH 0.3 puts flat text blocks and the error bit on the tool message.
+    // Earlier hosts wrapped them inside a tool-result block.
+    const isError = Boolean(resultData.isError || resultData.error || resultBlock?.isError || resultData.message?.isError);
+    const outputBlocks = resultBlock?.content ?? resultData.content ?? resultData.message?.content;
     calls.push({
       role: "tool",
       callId: id,
       name: String(name || "Tool call"),
       arguments: readableToolValue(args),
-      result: toolResultFromBlocks(outputBlocks),
+      result: toolResultFromBlocks(outputBlocks) || (isError ? readableToolValue(resultData.error) : ""),
+      ...(resultData.error?.code ? { errorCode: String(resultData.error.code) } : {}),
       status: result ? (isError ? "error" : "done") : "running",
       isError,
       nested,

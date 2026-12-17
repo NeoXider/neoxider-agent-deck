@@ -183,6 +183,24 @@ test("toolMessagesFromHistory extracts tool calls with results", () => {
   assert.ok(typeof tools[0].durationMs === "number");
 });
 
+test("DSH 0.3 flat tool messages retain their results and PTC failure details", () => {
+  const entries = ["first", "second"].flatMap((callId, i) => [
+    { event: { type: "tool/call", seq: 2 * i, data: { callId, name: "run_code" } } },
+    { event: { type: "tool/result", seq: 2 * i + 1, data: {
+      message: { role: "tool", toolCallId: callId, isError: i === 1,
+        content: [{ type: "text", text: i ? "Worker is busy" : "Done" }] },
+      ...(i ? { error: { code: "PTC_RUNTIME_CONFLICT" } } : {}),
+    } } },
+  ]);
+  const [ok, failed] = toolMessagesFromHistory(entries);
+  assert.equal(ok.result, "Done");
+  assert.equal(ok.status, "done");
+  assert.equal(failed.result, "Worker is busy");
+  assert.equal(failed.errorCode, "PTC_RUNTIME_CONFLICT");
+  delete entries[3].event.data.error;
+  assert.equal(toolMessagesFromHistory(entries)[1].status, "error");
+});
+
 test("toolMessagesFromHistory handles running tools", () => {
   const entries = [
     { event: { type: "tool/call", data: { callId: "t2", name: "exec", arguments: "" }, time: 1, seq: 1 } },

@@ -1028,7 +1028,7 @@ test("remote models keep the full host catalog and use the addressed session sel
   const remote = {
     call: async (endpoint, args) => {
       calls.push([endpoint, args]);
-      assert.equal(endpoint, "session/modelCatalog");
+      assert.equal(endpoint, "models/catalog");
       return {
         default: hostDefault,
         routableProviders: ["local", "cloud"],
@@ -1063,7 +1063,7 @@ test("remote models keep the full host catalog and use the addressed session sel
   assert.deepEqual(catalog.groups, groups, "all host groups and models reach the picker");
   assert.deepEqual(catalog.routableProviders, ["local", "cloud"]);
   assert.deepEqual(catalog.failures, [{ id: "offline", name: "Offline", message: "unavailable" }]);
-  assert.deepEqual(calls.map(([endpoint]) => endpoint).sort(), ["session/follow", "session/modelCatalog"]);
+  assert.deepEqual(calls.map(([endpoint]) => endpoint).sort(), ["models/catalog", "session/follow"]);
   assert.deepEqual(calls.find(([endpoint]) => endpoint === "session/follow")[1], {
     request: { address: { kind: "session", sessionId: "widget-session" }, maxMessages: 1 },
   });
@@ -1072,6 +1072,26 @@ test("remote models keep the full host catalog and use the addressed session sel
   assert.deepEqual((await api.models("widget-session")).current, selections["widget-session"],
     "another DSH session changing the host default cannot retarget the widget session");
   assert.deepEqual((await api.models("dsh-session")).current, selections["dsh-session"]);
+});
+
+test("catalog negotiates old DSH only on HTTP 404 and learns a runtime upgrade", async () => {
+  const api = new HarnessApi(undefined, legacyFetch, { historyWorker: false });
+  const calls = [];
+  let endpoint = "session/modelCatalog";
+  const remote = { async call(name) {
+    calls.push(name);
+    if (name !== endpoint) throw Object.assign(new Error("not found"), { status: 404 });
+    return { groups: [{ id: "local", models: [{ id: "qwen" }] }] };
+  } };
+  api.ensureRemote = async () => remote;
+  assert.equal((await api.models()).groups[0].models[0].id, "qwen");
+  await api.models();
+  endpoint = "models/catalog";
+  await api.models();
+  assert.deepEqual(calls, ["models/catalog", "session/modelCatalog", "session/modelCatalog", "session/modelCatalog", "models/catalog"]);
+  remote.call = async name => { calls.push(name); throw Object.assign(new Error("unavailable"), { status: 503 }); };
+  await assert.rejects(api.models(), /unavailable/);
+  assert.equal(calls.length, 6);
 });
 
 test("remote models use the host default only before a session has a durable selection", async () => {
