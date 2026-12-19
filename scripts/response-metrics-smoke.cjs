@@ -51,7 +51,13 @@ app.whenReady().then(async () => {
     const rate = document.querySelector(".response-speed");
     const badge = document.querySelector("#sessionSpend");
     const live = document.querySelector("#activitySpeed");
+    const observer = new MutationObserver(() => {});
+    observer.observe(live, { attributes: true, childList: true, characterData: true, subtree: true });
+    for (let n = 0; n < 8; n++) renderActivityMeta(true);
+    const mutations = observer.takeRecords().length;
+    observer.disconnect();
     return { rate: rate?.textContent, first: rate?.title, speed: live.textContent, amount: badge.textContent,
+      mutations,
       visible: [rate, badge, live].every(el => el?.offsetWidth && el.offsetHeight && el.getBoundingClientRect().right <= innerWidth),
       stats: sessionStatsCard().textContent };
   })()`);
@@ -59,6 +65,7 @@ app.whenReady().then(async () => {
   assert.equal(report.rate, "80.0 tok/s");
   assert.match(report.first, /first block after 1\.00 s/);
   assert.equal(report.speed, "124 ch/s");
+  assert.equal(report.mutations, 0);
   assert.equal(report.amount, "~$3.00");
   assert.match(report.stats, /80\.0 tok\/s/);
   assert.equal(report.visible, true);

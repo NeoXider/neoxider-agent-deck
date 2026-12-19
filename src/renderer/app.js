@@ -927,7 +927,7 @@ function renderActivityMeta(visible = !$("#activityCard").hidden) {
       ? Math.round(stream.rateChars * 1000 / (stream.lastEventAt - stream.rateStarted)) : 0;
     const label = rate > 0 ? `${rate} ch/s` : "";
     if (speed.textContent !== label) speed.textContent = label;
-    speed.hidden = !label;
+    if (speed.hidden !== !label) speed.hidden = !label;
   }
   applyBackgroundTaskCount($("#activityBackground"), activeBackgroundTasks(session));
   scheduleSessionTimers();
