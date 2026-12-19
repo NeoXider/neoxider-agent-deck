@@ -17,7 +17,9 @@ async function main() {
     preload: path.join(root, "src/preload.cjs"), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false, offscreen: true,
   } });
   win.webContents.on("paint", () => {});
-  await win.loadFile(path.join(root, "src/renderer/index.html"), { query: { screenshotFixture: "chat", screenshotStatic: "1" } });
+  // This smoke supplies its own transcript. The delayed chat fixture used to
+  // replace it between animation frames on a busy CI runner.
+  await win.loadFile(path.join(root, "src/renderer/index.html"), { query: { screenshotFixture: "manual", screenshotStatic: "1" } });
   const event = (type, seq, data) => ({ event: { type, seq, time: seq * 1000, data, ...(type === "user/message" && seq === 4 ? { surfaceOp: { op: "replace", startSeq: 0, endSeq: 1 } } : {}) } });
   const history = [
     event("user/message", 1, { content: [{ type: "text", text: "Continue after summarizing the earlier discussion." }] }),

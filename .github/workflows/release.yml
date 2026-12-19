@@ -24,7 +24,7 @@ jobs:
       - run: npm test
       - run: node scripts/verify-release-version.cjs "$GITHUB_REF_NAME"
       - name: Install the pinned Harness for acceptance
-        run: npm install --prefix "$RUNNER_TEMP/deck-dsh-runtime" --no-fund --no-audit @deepseek-ai/dsh@0.2.0-rc.2
+        run: npm install --prefix "$RUNNER_TEMP/deck-dsh-runtime" --no-fund --no-audit @deepseek-ai/dsh@0.3.0-rc.4
       - name: Check the real Harness queue and streaming
         run: npm run test:harness -- --entry "$RUNNER_TEMP/deck-dsh-runtime/node_modules/@deepseek-ai/dsh/lib/bin.js"
 

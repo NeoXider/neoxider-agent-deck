@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-20
+
+### Added
+
+- Show live characters per second, completed reply throughput in tokens per second and time to the first response block when timing data is available.
+- Include GPT-6 and DeepSeek catalog rates and account for long requests at their own tier.
+
+### Fixed
+
+- Support DSH 0.3 authentication, model catalogs, image reads and background job acknowledgements. Wait for a busy persistent worker before submitting the next program for that agent.
+- Keep the conversation visible through long runs of tools. Read older pages until the transcript fills the window and load tool details on demand.
+- Match DSH retry accounting. Keep local model comparisons out of API totals and retain token counts for routes without a known price.
+- Reuse unchanged idle session previews, reduce work during streaming and keep the original prompt prefix when compacting a local session on the same model.
+- Make the collapsed widget controls reachable by keyboard.
+
 ## [1.3.5] - 2026-12-09
 
 ### Fixed

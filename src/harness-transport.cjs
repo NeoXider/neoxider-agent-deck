@@ -28,10 +28,10 @@ function isHarnessChallenge(body) {
     || (/<dsh-device-pairing[\s>]/i.test(body) && /<form\b[^>]*\sid=["']token-form["']/i.test(body));
 }
 
-async function detectGeneration(baseUrl, fetchImpl = globalThis.fetch) {
+async function detectGeneration(baseUrl, fetchImpl = globalThis.fetch, timeoutMs = PROBE_TIMEOUT_MS) {
   if (typeof fetchImpl !== "function") return "down";
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetchImpl(String(baseUrl).replace(/\/$/, ""), {
       method: "GET",

@@ -7,7 +7,7 @@ const { detectGeneration } = require("./harness-transport.cjs");
 
 // Pinned to the runtime covered by the end-to-end compatibility smoke.
 // Bump deliberately with a compatibility recheck, never silently.
-const HARNESS_NPX_PACKAGE = "@deepseek-ai/dsh@0.2.0-rc.2";
+const HARNESS_NPX_PACKAGE = "@deepseek-ai/dsh@0.3.0-rc.4";
 const HARNESS_NPX_ARGS = Object.freeze(["--yes", HARNESS_NPX_PACKAGE, "web", "--no-open"]);
 const HARNESS_DIRECT_ARGS = Object.freeze(["web", "--no-open"]);
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);

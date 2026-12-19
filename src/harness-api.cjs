@@ -36,6 +36,7 @@ const { createSubagentRegistry } = require("./subagent-registry.cjs");
 const { readHistory } = require("./history-loader.cjs");
 const { sessionCreateOptions } = require("./agent-presets.cjs");
 const { createContextPressure } = require("./context-pressure.cjs");
+const { dashboardPreview } = require("./dashboard-preview.cjs");
 
 // Two dashboard polls: a running chat whose stream spoke within this long is not re-read.
 const LIVE_EVENT_FRESH_MS = 5000;
@@ -114,8 +115,7 @@ class HarnessApi {
 
   async detectGeneration() {
     if (!this._generationPromise) {
-      const fetchImpl = this.fetch;
-      this._generationPromise = detectGeneration(this.baseUrl, fetchImpl).then((generation) => {
+      this._generationPromise = detectGeneration(this.baseUrl, this.fetch, 8000).then((generation) => {
         if (generation === "down") this._generationPromise = null;
         return generation;
       });
@@ -127,6 +127,7 @@ class HarnessApi {
   // launch-URL exchange, and reused across calls.
   async ensureRemote() {
     const generation = await this.detectGeneration();
+    if (generation === "down" && this.resolveLaunchBrowserUrl()) throw new Error("Harness is not responding");
     if (generation !== "gated") return null;
     if (!this._remoteTransport) {
       this._remoteTransport = createRemoteTransport({
@@ -343,20 +344,17 @@ class HarnessApi {
       const now = this.now();
       // A refused log is not re-read on every poll: each attempt is a full decode in DSH.
       const refusalHolds = storedSessionRefusalHolds(cachedState?.historyRefusal, session.updatedAt, now);
-      // The selected session is always re-read: its preview, activity and clock
-      // are what the open chat renders, and session.list does not promise to
-      // bump updatedAt for every new message. Anything else keeps the cache.
+      // DSH 0.3 supplies a log cursor even when updatedAt is unchanged.
+      const cursor = remoteGeneration ? session.projections?.asOfSeq : null;
+      const settled = !session.running && Number.isSafeInteger(cursor) && cachedState?.settledAtSeq === cursor;
       // Once a running turn's start is known, later polls only need its newest events. Reading
       // 120 messages of a long, tool-heavy chat parsed some 8 MB on the main process every poll.
       const knownTurn = remoteGeneration && session.running && Number.isFinite(cachedState?.runningSince);
-      // A running chat whose follow stream (remote-mux) delivered an event moments ago is being
-      // watched live already: the renderer paints its activity and text from those frames, and
-      // its clock is cached. Each history read opens a follow snapshot, which DSH answers by
-      // decoding the log, so twenty agents at work cost twenty decodes every 2.5 s on top of
-      // their own streams. A stream that has gone quiet falls back to reading.
+      // The renderer already has live activity. Read only once that stream
+      // goes quiet, avoiding a full log decode for every agent on every poll.
       const streamedLive = knownTurn && now - (this.liveEventAt.get(session.sessionId) ?? -Infinity) < LIVE_EVENT_FRESH_MS;
       const shouldReadState = shouldEnrich && !refusalHolds && !streamedLive && (!cachedState || cachedState.updatedAt !== session.updatedAt
-        || session.sessionId === selectedSessionId);
+        || (!settled && (session.sessionId === selectedSessionId || (Number.isSafeInteger(cursor) && !session.running))));
       // Children can change activity without changing the parent's updatedAt.
       // Refresh their roster on a bounded cadence independent of history polling.
       const shouldReadSubagents = !children && shouldEnrich && (shouldReadState
@@ -372,7 +370,7 @@ class HarnessApi {
             })
           : Promise.resolve(null),
         shouldReadState
-          ? this.readHistoryEvents(session.sessionId, session.running ? (knownTurn ? 24 : 120) : 12).catch((error) => {
+          ? dashboardPreview(this, session, cursor, selectedSessionId, knownTurn).catch((error) => {
               degraded = true;
               if (isStoredSessionRefusal(error)) historyRefusal = { updatedAt: session.updatedAt, at: now };
               return null;
@@ -396,13 +394,13 @@ class HarnessApi {
         ? messagesFromHistory(events).findLast((message) => message.role === "assistant")
         : null;
       const preview = latestAssistant?.text || cachedState?.preview || "";
-      // Timing is cached alongside state so a poll that reuses history — most of them —
-      // keeps reporting the same turn start instead of dropping the elapsed clock to zero.
+      // Cache the clock alongside the preview so both survive idle polls.
       const timing = historyValue && !inKnownTurn ? turnTimingFromHistory(events) : null;
       const runningSince = timing ? timing.runningSince : (cachedState?.runningSince ?? null);
       const lastRunMs = timing?.lastRunMs ?? cachedState?.lastRunMs ?? null;
       this.sessionStateCache.set(session.sessionId, {
         updatedAt: historyValue ? session.updatedAt : cachedState?.updatedAt,
+        settledAtSeq: !session.running && historyValue ? cursor : settled ? cursor : null,
         state: agentState,
         preview,
         subagents,

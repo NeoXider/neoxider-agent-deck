@@ -10,6 +10,21 @@
   // ships (pi-ai `providers/data/*.json`, generated from models.dev). The Harness
   // itself never reports spend, so this table is the only price source.
   const PRICES = {
+    // Pinned pi-ai catalog in DSH 0.3.0-rc.4. Tier selection is per request.
+    openai: {
+      "gpt-6-astra": { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },
+      "gpt-6-sol": { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
+      "gpt-6-luna": { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
+      "gpt-6-1-sol": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+      "gpt-6-1-terra": { input: 1, output: 5, cacheRead: 0.05, cacheWrite: 1.25 },
+      "gpt-6-2-sol": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+      "gpt-6-2-astra": { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 },
+      "gpt-6-3-astra": { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 },
+    },
+    deepseek: {
+      "deepseek-flash": { input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0 },
+      "deepseek-v4-pro": { input: 1.32, output: 3.96, cacheRead: 0.044, cacheWrite: 0 },
+    },
     anthropic: {
       "claude-fable-5": { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },
       "claude-fable-5-1": { input: 10, output: 50, cacheRead: 0.25, cacheWrite: 12.5 },
@@ -61,15 +76,15 @@
 
   // A model that runs on the user's own hardware has no per-token price. A quantised build is
   // named by its quant - Q4_K_M, IQ3_XXS, Q1_0, F16, a .gguf file - and a local runtime by its
-  // provider. Such a chat used to say "no list price for this model", which read as if its
-  // spend were unknown. A build of a listed model is priced at that model's list price, what
-  // the same tokens cost hosted (basePrice); any other local model says it is free.
+  // provider. Keep a hosted equivalent for comparison, outside the API total.
   const LOCAL_PROVIDERS = new Set(["ollama", "lmstudio", "lm-studio", "llamacpp", "llama-cpp", "llama.cpp", "vllm", "local", "localai", "koboldcpp", "jan", "gpt4all", "mlx", "tabby", "exllama"]);
   const QUANTIZED = /(?:^|[-_.\s/:@])(?:i?q[1-8](?:[_-]?[a-z0-9]{1,4})*|f16|bf16|fp16|gguf|gptq|awq|exl2)(?=$|[-_.\s/:@])/i;
 
   function isLocalModel(provider, model) {
     const providerId = normalizeProvider(provider);
-    return LOCAL_PROVIDERS.has(providerId) || /^(?:local|localhost|127\.0\.0\.1)\b/.test(providerId) || QUANTIZED.test(String(model ?? ""));
+    if (/^(?:openrouter|openai-platform|anthropic|deepseek|together)(?:-|$)/.test(providerId)) return false;
+    return LOCAL_PROVIDERS.has(providerId) || /^(?:local|localhost|127\.0\.0\.1|strata-local)\b/.test(providerId)
+      || /^local\//i.test(String(model ?? "")) || QUANTIZED.test(String(model ?? ""));
   }
 
   // A local build is named after the model it was made from: qwen3.8-flash-next-iq3_xxs-262k
@@ -97,9 +112,12 @@
     const modelId = normalizeModelId(model);
     if (!modelId) return null;
     const providerId = normalizeProvider(provider);
+    if (/:free$/i.test(String(model).trim())) {
+      return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, provider: providerId, model: modelId, free: true };
+    }
     if (isLocalModel(provider, model)) {
       const base = basePrice(modelId);
-      if (base) return { ...base, local: true, listModel: base.name || base.model };
+      if (base) return { ...base, local: true, free: true, listModel: base.name || base.model };
       return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, provider: providerId, model: modelId, local: true, free: true };
     }
     const direct = entryFor(PRICES[providerId], modelId);
@@ -124,10 +142,10 @@
       cacheRead: Number(counters.cacheReadTokens ?? counters.cacheRead ?? 0),
       cacheWrite: Number(counters.cacheWriteTokens ?? counters.cacheWrite ?? 0),
     };
-    return Object.values(tokens).every(Number.isFinite) ? tokens : null;
+    return Object.values(tokens).every(value => Number.isSafeInteger(value) && value >= 0) ? tokens : null;
   }
 
-  function usageSpend(usage, price) {
+  function usageSpend(usage, price, longContext = false) {
     const tokens = countersFrom(usage);
     if (!tokens || !price) return null;
     const cost = {
@@ -136,8 +154,13 @@
       cacheRead: (tokens.cacheRead / PER_MILLION) * Number(price.cacheRead || 0),
       cacheWrite: (tokens.cacheWrite / PER_MILLION) * Number(price.cacheWrite || 0),
     };
+    if (longContext && price.provider === "openai") {
+      cost.input *= 2; cost.output *= 1.5; cost.cacheRead *= 2; cost.cacheWrite *= 2;
+    }
     const total = cost.input + cost.output + cost.cacheRead + cost.cacheWrite;
     if (!Number.isFinite(total)) return null;
+    if (price.free) return { tokens, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, total: 0,
+      ...(price.listModel ? { referenceTotal: total } : {}) };
     return { tokens, cost, total };
   }
 
@@ -151,10 +174,14 @@
     const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
     for (const row of rows) {
       const price = priceFor(row?.provider, row?.model);
-      const spend = price ? usageSpend(row?.tokens, price) : null;
+      const spend = price ? usageSpend(row?.tokens, price, row.longContext) : null;
+      const counters = spend?.tokens || countersFrom(row?.tokens);
+      if (counters) for (const bucket of Object.keys(tokens)) tokens[bucket] += counters[bucket];
       if (!spend) { unpriced.push(String(row?.model || "")); continue; }
-      for (const bucket of Object.keys(tokens)) { tokens[bucket] += spend.tokens[bucket]; cost[bucket] += spend.cost[bucket]; }
+      for (const bucket of Object.keys(cost)) cost[bucket] += spend.cost[bucket];
       models.push({
+        ...(row.longContext ? { longContext: true } : {}),
+        ...(spend.referenceTotal !== undefined ? { referenceTotal: spend.referenceTotal } : {}),
         provider: price.provider, model: price.model, requestedModel: String(row.model || ""), tokens: spend.tokens, cost: spend.cost, total: spend.total,
         approximate: Boolean(row.approximate), ...(price.local ? { local: true } : {}), ...(price.listModel ? { listModel: price.listModel } : {}), ...(price.free ? { free: true } : {}),
       });
@@ -166,7 +193,8 @@
       tokens, cost, total, provider: latest.provider, model: latest.model, requestedModel: latest.requestedModel,
       models, ...(unpriced.length ? { unpriced } : {}), ...(models.some((model) => model.approximate) ? { approximate: true } : {}),
       ...(latest.listModel && models.length === 1 ? { listModel: latest.listModel, local: true } : {}),
-      ...(models.every((model) => model.free) ? { free: true } : {}),
+      ...(models.length === 1 && latest.referenceTotal !== undefined ? { referenceTotal: latest.referenceTotal } : {}),
+      ...(!unpriced.length && models.every((model) => model.free) ? { free: true } : {}),
     };
   }
 
@@ -174,8 +202,7 @@
     const values = session?.projections?.values;
     const lastUsed = values?.modelSelection?.lastUsed || values?.modelSelection?.next || null;
     if (Array.isArray(breakdown) && breakdown.length) {
-      const split = breakdownSpend(breakdown, lastUsed);
-      if (split) return split;
+      return breakdownSpend(breakdown, lastUsed);
     }
     const price = priceFor(lastUsed?.provider, lastUsed?.model);
     if (!price) return null;

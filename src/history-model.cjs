@@ -1,5 +1,6 @@
 const { createHash } = require("node:crypto");
 const { resultCallId, toMillis } = require("./session-activity.cjs");
+const { usageOf } = require("./context-pressure.cjs");
 const { turnOutcome } = require("./turn-outcome.cjs");
 const { attachmentReferenceFields } = require("./attachment-reference.cjs");
 
@@ -378,6 +379,7 @@ function usageByRoute(entries, { complete = false } = {}) {
   let current = null;
   let firstRoute = null;
   let firstHeaderReason = null;
+  let last = null;
   const valid = (value) => Number.isSafeInteger(value) && value >= 0;
   for (const entry of Array.isArray(entries) ? entries : []) {
     const event = entry?.event;
@@ -389,19 +391,51 @@ function usageByRoute(entries, { complete = false } = {}) {
       }
       continue;
     }
-    if (event?.type !== "assistant/message") continue;
-    const usage = event.data?.usage;
+    if (event?.type === "llm/retry-started") {
+      if (last && last.turn === event.data?.turn && last.step === event.data?.step) last = null;
+      continue;
+    }
+    const usage = usageOf(event);
+    if (!usage) continue;
     const tokens = { input: usage?.inputTokens, output: usage?.outputTokens, cacheRead: usage?.cacheReadTokens ?? 0, cacheWrite: usage?.cacheWriteTokens ?? 0 };
     if (!Object.values(tokens).every(valid)) continue;
+    // Match DSH tokenUsage v2. A settlement replaces the previous sample
+    // for the same step until an explicit retry closes that slot.
+    const { turn, step } = event.data;
+    if (last && turn != null && step != null && turn === last.turn && step === last.step) {
+      for (const bucket of Object.keys(last.tokens)) last.target[bucket] -= last.tokens[bucket];
+    }
+    // A paged history often starts well after the last request/header. DSH
+    // also puts the actual responding route on the assistant message.
+    const source = event.data?.message?.source;
+    const route = typeof source?.provider === "string" && typeof source?.model === "string" && source.model
+      ? { provider: source.provider, model: source.model } : current;
     let target = unknown;
-    if (current) {
-      const key = `${current.provider}\u0000${current.model}`;
-      if (!routes.has(key)) routes.set(key, { provider: current.provider, model: current.model, tokens: zero() });
+    if (route) {
+      const longContext = /^gpt-6[.-]/i.test(route.model.split("/").at(-1))
+        && tokens.input + tokens.cacheRead + tokens.cacheWrite > 272000;
+      const key = JSON.stringify([route.provider, route.model, longContext]);
+      if (!routes.has(key)) routes.set(key, { ...route, ...(longContext ? { longContext } : {}), tokens: zero() });
       target = routes.get(key).tokens;
     }
     for (const bucket of Object.keys(tokens)) target[bucket] += tokens[bucket];
+    last = { turn, step, target, tokens };
   }
-  return { routes: [...routes.values()], unknown, complete: Boolean(complete), firstRoute, firstHeaderReason };
+  return { routes: [...routes.values()].filter(row => Object.values(row.tokens).some(Boolean)), unknown, complete: Boolean(complete), firstRoute, firstHeaderReason };
+}
+
+// DSH stores the provider's final output count and timed block boundaries.
+// The step includes prompt preparation and must not be used as decode time.
+function responseTiming(event, stepStart) {
+  const stream = event.data?.stream;
+  const output = usageOf(event)?.outputTokens;
+  if (!Array.isArray(stream) || !Number.isSafeInteger(output) || output <= 0) return null;
+  const start = toMillis(stream.find(r => ["block-start", "text-delta", "reasoning-delta"].includes(r?.chunk?.type))?.time);
+  const finish = toMillis(stream.findLast(r => r?.chunk?.type === "finish")?.time ?? event.time);
+  if (start === null || finish === null || finish <= start) return null;
+  const elapsedMs = finish - start;
+  return { output, elapsedMs, tokensPerSecond: output * 1000 / elapsedMs,
+    ...(stepStart != null && stepStart <= start ? { firstBlockMs: start - stepStart } : {}) };
 }
 
 function messagesFromHistory(entries) {
@@ -419,9 +453,12 @@ function messagesFromHistory(entries) {
   // the first request after it to be priced.
   let lastPromptTokens = null;
   let pendingCompaction = null;
+  let stepStart = null;
   for (const [index, entry] of boundedEntries.entries()) {
     const event = entry && entry.event;
     if (!event || !event.data) continue;
+    if (event.type === "step/start") stepStart = toMillis(event.time);
+    if (["step/end", "turn/end", "llm/retry-started"].includes(event.type)) stepStart = null;
     const promptTokens = providerPromptTokens(event);
     if (promptTokens !== null) {
       if (pendingCompaction) {
@@ -444,7 +481,10 @@ function messagesFromHistory(entries) {
     } else if (event.type === "assistant/message") {
       const blocks = event.data.message && event.data.message.content;
       const text = textFromBlocks(blocks);
-      if (text) messages.push({ role: "assistant", text, time: event.time, seq: event.seq });
+      if (text) {
+        const timing = responseTiming(event, stepStart);
+        messages.push({ role: "assistant", text, time: event.time, seq: event.seq, ...(timing ? { timing } : {}) });
+      }
     } else if (event.type === "command/run" && event.data.source && event.data.source.kind === "user") {
       if (hiddenCommandIds.has(String(event.data.commandId || ""))) continue;
       const text = `/${event.data.name}${event.data.args || ""}`;

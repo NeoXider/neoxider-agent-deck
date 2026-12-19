@@ -34,7 +34,7 @@ test("a gateway route to an Anthropic model still prices, and unknown models do 
   assert.equal(priceFor("anthropic", ""), null);
 });
 
-test("a local build of a listed model is priced as that model, and any other local model is free", () => {
+test("local builds retain a hosted comparison but never add it to API spend", () => {
   for (const [provider, model, listModel, input] of [
     ["lmstudio", "qwen3.8-flash-next-iq3_xxs-262k", "Qwen3.8 Flash", 0.15],
     ["custom", "Qwen3.8-27B-IQ3_XXS", "Qwen3.8 27B", 0.5],
@@ -47,7 +47,7 @@ test("a local build of a listed model is priced as that model, and any other loc
     assert.equal(price?.local, true, `${provider}/${model} runs locally`);
     assert.equal(price.listModel, listModel, `${model} is priced as the model it was built from`);
     assert.equal(price.input, input);
-    assert.equal(price.free, undefined);
+    assert.equal(price.free, true);
   }
   for (const [provider, model] of [
     ["strata", "Strata IQ3_XXS 128K"],
@@ -68,7 +68,8 @@ test("a local build of a listed model is priced as that model, and any other loc
   } } });
   assert.equal(spend.local, true);
   assert.equal(spend.listModel, "Qwen3.8 Flash");
-  assert.equal(spend.total, 0.62, "a million in and a million out at Qwen3.8 Flash rates");
+  assert.equal(spend.referenceTotal, 0.62, "a million in and a million out at Qwen3.8 Flash rates");
+  assert.equal(spend.total, 0);
   const free = sessionSpend({ projections: { values: {
     modelSelection: { lastUsed: { provider: "lmstudio", model: "model.gguf" } }, tokenUsage: usage,
   } } });
@@ -134,17 +135,17 @@ test("a chat's spend with its subagents prices each one at its own model", () =>
     subagentUsage: [
       { sessionId: "cheap", model: { provider: "anthropic", model: "claude-haiku-5-5" }, tokenUsage: tokens(1_000_000, 1_000_000) },
       { sessionId: "local", model: { provider: "lmstudio", model: "qwen3.8-flash-next-iq3_xxs" }, tokenUsage: tokens(1_000_000, 0) },
-      { sessionId: "unknown", model: { provider: "openai", model: "gpt-6-sol" }, tokenUsage: tokens(5, 5) },
+      { sessionId: "unknown", model: { provider: "openai", model: "unknown-model" }, tokenUsage: tokens(5, 5) },
       { sessionId: "bare", model: null, tokenUsage: null },
     ] };
   const spend = treeSpend(chat);
   assert.equal(spend.own.total, 4);
   assert.deepEqual({ count: spend.subagents.count, priced: spend.subagents.priced }, { count: 4, priced: 2 });
-  assert.equal(Number(spend.subagents.total.toFixed(4)), 0.75, "Haiku at 0.1 + 0.5, a Qwen3.8 Flash build at 0.15");
-  assert.equal(Number(spend.total.toFixed(4)), 4.75);
+  assert.equal(Number(spend.subagents.total.toFixed(4)), 0.60, "Haiku at 0.1 + 0.5, local Qwen adds zero");
+  assert.equal(Number(spend.total.toFixed(4)), 4.60);
   // Unpriced itself, its subagents still count; with nothing priced anywhere there is no figure.
   assert.equal(treeSpend({ ...chat, projections: { values: {} } }).own, null);
-  assert.equal(Number(treeSpend({ ...chat, projections: { values: {} } }).total.toFixed(4)), 0.75);
+  assert.equal(Number(treeSpend({ ...chat, projections: { values: {} } }).total.toFixed(4)), 0.60);
   assert.equal(treeSpend({ projections: { values: {} }, subagentUsage: [] }), null);
   assert.equal(treeSpend(chat.subagentUsage[0] && { projections: chat.projections }).subagents.count, 0, "no subagentUsage, no subagents");
 });

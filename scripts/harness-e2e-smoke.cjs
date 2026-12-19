@@ -120,7 +120,7 @@ async function main() {
     const image = snapshots.get(sessionId).items.find(x => x.attachments.length);
     assert.equal(image.editable, false, "image edits must not discard durable attachments");
     assert.ok(image.attachments[0].attachmentId, "image has a durable id");
-    const read = await api.readAttachment(sessionId, image.attachments[0].attachmentId);
+    const read = await api.readAttachment(sessionId, image.attachments[0]);
     assert.ok(read.data);
     const edit = snapshots.get(sessionId).items.find(x => x.text === "EDIT_ME");
     await api.updateQueue(sessionId, edit.id, { kind: "edit", text: "EDITED", originalContent: edit[QUEUE_CONTENT] });

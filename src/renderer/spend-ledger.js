@@ -30,12 +30,12 @@
 
   function routeKey(route) {
     const model = String(route?.model || "");
-    return model ? `${String(route?.provider || "")}${SEPARATOR}${model}` : "";
+    return model ? `${String(route?.provider || "")}${SEPARATOR}${model}${route.longContext ? SEPARATOR + "long" : ""}` : "";
   }
 
   function parseKey(key) {
-    const index = key.indexOf(SEPARATOR);
-    return index < 0 ? { provider: "", model: key } : { provider: key.slice(0, index), model: key.slice(index + 1) };
+    const [provider, model, tier] = key.split(SEPARATOR);
+    return model === undefined ? { provider: "", model: key } : { provider, model, ...(tier === "long" ? { longContext: true } : {}) };
   }
 
   // The wire projection is the four counters; the projection cache wraps them in
@@ -120,8 +120,15 @@
         exact = add(exact, tokens);
       }
       if (!Object.keys(models).length && !summary.complete) return false;
+      // History can be one or more requests ahead of session/list. Writing
+      // that newer usage against the older baseline charges the next poll twice.
+      if (BUCKETS.some(bucket => exact[bucket] > totals[bucket])) return false;
       const rest = clamp(minus(totals, exact));
       const previous = entries.get(id);
+      if (!summary.complete && previous?.models && BUCKETS.some(bucket => {
+        const known = Object.values(previous.models).reduce((sum, row) => sum + row[bucket], 0);
+        return exact[bucket] < known;
+      })) return false;
       const oldestKnown = Object.keys(previous?.approx || {})[0] || "";
       const firstRoute = routeKey(summary.firstRoute);
       const restKey = summary.complete

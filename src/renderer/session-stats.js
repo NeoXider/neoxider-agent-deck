@@ -17,8 +17,9 @@ function transcriptCounts(messages = state.currentMessages || []) {
     if (message?.role === "user") counts.turns += 1;
     else if (message?.role === "assistant" && message.text) counts.replies += 1;
     else if (message?.role === "tool") {
-      counts.tools += 1;
-      if (message.isError) counts.failedTools += 1;
+      const calls = message.toolRun || [message];
+      counts.tools += calls.length;
+      for (const call of calls) if (call.isError) counts.failedTools += 1;
     }
   }
   return counts;
@@ -63,7 +64,8 @@ function sessionStatsCard() {
   const count = pricing?.groupDigits || ((value) => String(Math.round(value || 0)));
   const values = session.projections?.values || {};
   const pressure = contextPressure(session);
-  const spend = sessionSpend(session);
+  const tree = sessionTreeSpend(session);
+  const spend = tree?.own;
   const counts = transcriptCounts();
   // A long chat loads its newest messages first, so until the rest is read its counts are a floor.
   const partial = Boolean(state.historyHasOlder);
@@ -83,12 +85,12 @@ function sessionStatsCard() {
 
   // The chat with its subagents, each at its own model's price: their tokens are in their own
   // logs, not in this chat's (model-pricing.js treeSpend).
-  const tree = sessionTreeSpend(session);
   if (tree?.subagents.priced) {
     const { count: subagents, priced, total: subagentTotal } = tree.subagents;
     const hero = document.createElement("div");
     hero.className = "stats-hero";
-    hero.append(Object.assign(document.createElement("b"), { textContent: `~${pricing.formatUsd(tree.total)}` }), Object.assign(document.createElement("small"), { textContent: "spent with subagents" }));
+    const partialPrice = !spend || spend.unpriced?.length || subagents > priced;
+    hero.append(Object.assign(document.createElement("b"), { textContent: `~${pricing.formatUsd(tree.total)}` }), Object.assign(document.createElement("small"), { textContent: partialPrice ? "partial estimate with subagents" : "estimated with subagents" }));
     card.append(hero);
     card.append(statsSection("Spend", [
       statsRow("This chat", spend ? spendAmount(spend) : "no list price", { hint: spend?.listModel ? `as ${spend.listModel}` : "" }),
@@ -99,7 +101,7 @@ function sessionStatsCard() {
     // A model on the user's own hardware with no listed original to price it by (model-pricing.js).
     const hero = document.createElement("div");
     hero.className = "stats-hero";
-    hero.append(Object.assign(document.createElement("b"), { textContent: "Free" }), Object.assign(document.createElement("small"), { textContent: "local model · no per-token price" }));
+    hero.append(Object.assign(document.createElement("b"), { textContent: "Free" }), Object.assign(document.createElement("small"), { textContent: "No API charge" }));
     card.append(hero);
   } else if (spend && spend.total > 0) {
     const hero = document.createElement("div");
@@ -144,7 +146,7 @@ function sessionStatsCard() {
     session.backgroundJobCount ? statsRow("Background jobs", String(session.backgroundJobCount)) : null,
   ]));
 
-  const tokens = spend?.tokens || (() => {
+  const tokens = pricing?.countersFrom?.(values.tokenUsage) || spend?.tokens || (() => {
     const usage = values.tokenUsage?.totals || values.tokenUsage;
     if (!usage) return null;
     return { input: Number(usage.uncachedInputTokens) || 0, output: Number(usage.outputTokens) || 0, cacheRead: Number(usage.cacheReadTokens) || 0, cacheWrite: Number(usage.cacheWriteTokens) || 0 };
@@ -152,7 +154,7 @@ function sessionStatsCard() {
   if (tokens && tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite > 0) {
     const prompt = tokens.input + tokens.cacheRead + tokens.cacheWrite;
     const hit = prompt > 0 ? Math.round((tokens.cacheRead / prompt) * 100) : 0;
-    const money = (key) => (spend && !spend.free ?`$${spend.cost[key].toFixed(spend.cost[key] >= 1 ? 2 : 4)}` : "");
+    const money = (key) => (spend && !spend.free && !spend.unpriced?.length ? `$${spend.cost[key].toFixed(spend.cost[key] >= 1 ? 2 : 4)}` : "");
     card.append(statsSection(tree?.subagents.priced ? "Tokens · this chat" : "Tokens", [
       statsRow("Input", count(tokens.input), { hint: money("input") }),
       statsRow("Output", count(tokens.output), { hint: money("output") }),
@@ -163,16 +165,19 @@ function sessionStatsCard() {
   }
 
   const since = Number(session.runningSince);
+  const last = state.currentMessages?.findLast(message => message.timing)?.timing;
   const worked = Number.isFinite(since) && since > 0 ? Date.now() - since : Number(session.lastRunMs);
   card.append(statsSection("Time", [
+    last ? statsRow("Last reply", `${last.tokensPerSecond.toFixed(1)} tok/s`, { hint: `${count(last.output)} tokens` }) : null,
+    last?.firstBlockMs != null ? statsRow("First block", `${(last.firstBlockMs / 1000).toFixed(2)} s`) : null,
     Number.isFinite(worked) && worked > 0 ? statsRow(session.running ? "Working for" : "Last turn took", formatWorkDuration(worked)) : null,
     session.createdAt ? statsRow("Started", statsAgo(session.createdAt)) : null,
     session.updatedAt ? statsRow("Last activity", statsAgo(session.updatedAt)) : null,
   ]));
 
-  if (spend?.free) card.append(Object.assign(document.createElement("small"), { className: "stats-foot", textContent: `${spend.requestedModel || spend.model} runs on this machine: its tokens are counted, nothing is charged for them.` }));
-  else if (spend?.listModel) card.append(Object.assign(document.createElement("small"), { className: "stats-foot", textContent: `${spend.requestedModel} runs on this machine; this is what the same tokens cost on ${spend.listModel} at its list price.` }));
-  else if (spend) card.append(Object.assign(document.createElement("small"), { className: "stats-foot", textContent: `Estimated from ${spend.requestedModel || spend.model}'s list prices; Harness reports tokens, not money.` }));
+  if (spend?.unpriced?.length) card.append(Object.assign(document.createElement("small"), { className: "stats-foot", textContent: `Partial estimate. Missing prices for ${[...new Set(spend.unpriced)].join(", ")}.` }));
+  else if (spend?.free) card.append(Object.assign(document.createElement("small"), { className: "stats-foot", textContent: spend.referenceTotal != null ? `Hosted equivalent on ${spend.listModel} ~${pricing.formatUsd(spend.referenceTotal)}. Excluded from API spend.` : "Local or free route. Tokens are counted without an API charge." }));
+  else if (spend) card.append(Object.assign(document.createElement("small"), { className: "stats-foot", textContent: `Estimated at catalog prices. ${spend.approximate ? "Some earlier usage has an assumed model. " : ""}Provider billing may differ.` }));
   else if (model?.model) card.append(Object.assign(document.createElement("small"), { className: "stats-foot", textContent: "No list price for this model, so no spend is shown." }));
   return card;
 }

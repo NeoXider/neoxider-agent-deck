@@ -920,6 +920,15 @@ function selectedSessionRow(sessions = state.dashboard?.sessions) {
 function renderActivityMeta(visible = !$("#activityCard").hidden) {
   const session = visible ? selectedSessionRow() : null;
   applySessionTime($("#activityTime"), session);
+  const speed = $("#activitySpeed");
+  if (speed) {
+    const stream = visible ? state.liveStreamsBySession.get(state.selectedSessionId) : null;
+    const rate = stream?.active && stream.rateStarted && stream.lastEventAt - stream.rateStarted >= 1000
+      ? Math.round(stream.rateChars * 1000 / (stream.lastEventAt - stream.rateStarted)) : 0;
+    const label = rate > 0 ? `${rate} ch/s` : "";
+    if (speed.textContent !== label) speed.textContent = label;
+    speed.hidden = !label;
+  }
   applyBackgroundTaskCount($("#activityBackground"), activeBackgroundTasks(session));
   scheduleSessionTimers();
 }
@@ -1874,7 +1883,12 @@ function observeSpend(sessions) {
 function noteHistoryUsage(sessionId, view) {
   if (!spendLedger || !sessionId || !view?.usage) return;
   const session = state.dashboard?.sessions?.find((item) => item.sessionId === sessionId);
-  try { spendLedger.applyHistory(sessionId, view.usage, session); } catch {}
+  try {
+    if (spendLedger.applyHistory(sessionId, view.usage, session) && state.selectedSessionId === sessionId) {
+      state.contextSignature = "";
+      renderContext();
+    }
+  } catch {}
 }
 
 function sessionSpend(session) {
@@ -1901,6 +1915,8 @@ function sessionTreeSpend(session) {
 
 // The figure a chat shows: with its subagents once any of them has a price, else its own.
 function chatSpendAmount(spend, tree) {
+  if (spend?.unpriced?.length && !tree?.total && !spend.total) return "Partial";
+  if (tree?.subagents.priced && !tree.total && spend?.free && tree.subagents.count === tree.subagents.priced) return "free";
   if (tree?.subagents.priced) return `~${globalThis.modelPricing.formatUsd(tree.total)}`;
   return spend ? spendAmount(spend) : "";
 }
@@ -1923,12 +1939,12 @@ function spendBreakdown(spend) {
   const { tokens, cost } = spend;
   const count = pricing.groupDigits;
   // More than one model, or a part priced at a guessed model: name each model and its share.
-  if (Array.isArray(spend.models) && (spend.models.length > 1 || spend.approximate)) {
+  if (Array.isArray(spend.models) && (spend.models.length > 1 || spend.approximate || spend.unpriced?.length)) {
     const rows = spend.models.map((model) => `${model.requestedModel || model.model}${model.approximate ? " (earlier usage, model assumed)" : ""} ~${pricing.formatUsd(model.total)} · ${count(model.tokens.input + model.tokens.output + model.tokens.cacheRead + model.tokens.cacheWrite)} tokens`);
     if (spend.unpriced?.length) rows.push(`no list price: ${[...new Set(spend.unpriced)].join(", ")}`);
     return `Each model at its own list price · ${rows.join(" · ")}`;
   }
-  if (spend.free) return `${spend.requestedModel || spend.model} runs locally: no per-token price · input ${count(tokens.input)} · output ${count(tokens.output)}`;
+  if (spend.free) return `${spend.requestedModel || spend.model} · no API charge · input ${count(tokens.input)} · output ${count(tokens.output)}`;
   return [
     spend.listModel ? `${spend.requestedModel} runs locally, priced as ${spend.listModel} at list prices` : `${spend.requestedModel || spend.model} at list prices`,
     `input ${count(tokens.input)} · $${cost.input.toFixed(4)}`,
@@ -1942,7 +1958,7 @@ function renderSessionSpend(spend, tree = null) {
   const node = $("#sessionSpend");
   if (!node) return;
   const withSubagents = Boolean(tree?.subagents.priced);
-  const visible = withSubagents ? tree.total > 0 : Boolean(spend && (spend.total > 0 || spend.free));
+  const visible = Boolean(tree?.total > 0 || spend?.total > 0 || spend?.free || spend?.unpriced?.length);
   node.hidden = !visible;
   if (node.classList.contains("visible") !== visible) node.classList.toggle("visible", visible);
   if (!visible) {
@@ -1963,8 +1979,8 @@ function renderContext() {
   const session = selectedSessionRow();
   renderSubagentCount(session);
   const pressure = contextPressure(session);
-  const spend = sessionSpend(session);
   const tree = sessionTreeSpend(session);
+  const spend = tree?.own;
   const spendText = chatSpendAmount(spend, tree);
   const signature = JSON.stringify([
     state.selectedSessionId,
@@ -1973,6 +1989,8 @@ function renderContext() {
     pressure ? Math.round(pressure.percent) : null,
     spend ? Math.round(spend.total * 100) : null,
     tree ? Math.round(tree.total * 100) : null,
+    session?.projections?.values?.tokenUsage,
+    spendText,
   ]);
   if (signature === state.contextSignature) return false;
   state.contextSignature = signature;
@@ -2093,11 +2111,12 @@ function updateSessionCard(card, session) {
   card.setAttribute("aria-label", `Open ${session.title || "New session"}`);
   const background = activeBackgroundTasks(session);
   const pressure = contextPressure(session);
-  const spend = sessionSpend(session);
+  const tree = sessionTreeSpend(session);
+  const spend = tree?.own;
   card.querySelector(".agent-avatar").className = `agent-avatar ${agentState}`;
   card.querySelector(".agent-avatar img").src = AVATARS[agentState] || AVATARS.idle;
   card.querySelector(".session-name").textContent = session.title || "New session";
-  const spendText = chatSpendAmount(spend, sessionTreeSpend(session));
+  const spendText = chatSpendAmount(spend, tree);
   card.querySelector(".session-meta-text").textContent = `${agentState}${pressure ? ` · ${Math.round(pressure.percent)}% ctx` : ""}${spendText ? ` · ${spendText}` : ""}`;
   applyBackgroundTaskCount(card.querySelector(".session-background"), background);
   applySessionTime(card.querySelector(".session-time"), session);
@@ -4372,6 +4391,7 @@ function messageSignature(message) {
     message.arguments || "",
     message.result || "",
     message.errorCode || "",
+    message.timing || null,
     message.beforeTokens ?? null,
     message.afterTokens ?? null,
     Boolean(message.estimated),
@@ -4699,6 +4719,15 @@ function createBubbleActions(message) {
   const actions = document.createElement("span");
   actions.className = "bubble-actions";
   actions.append(bubbleActionButton("copy", "Copy message", (button) => copyMessageText(message.text, button)));
+  if (message.role === "assistant" && message.timing) {
+    const { tokensPerSecond, output, elapsedMs, firstBlockMs } = message.timing;
+    const rate = document.createElement("small");
+    rate.className = "response-speed";
+    rate.textContent = `${tokensPerSecond.toFixed(1)} tok/s`;
+    rate.title = `${output} output tokens in ${(elapsedMs / 1000).toFixed(2)} s · average from first block to finish`
+      + (firstBlockMs != null ? ` · first block after ${(firstBlockMs / 1000).toFixed(2)} s` : "");
+    actions.append(rate);
+  }
   if (message.role === "user") actions.append(bubbleActionButton("reuse", "Put this message back in the composer", () => reuseMessageText(message.text)));
   return actions;
 }
@@ -6954,6 +6983,12 @@ async function handleLiveEvent(payload) {
 
   if (event.type === "assistant/chunk") {
     const chunk = event.data?.chunk || {};
+    if ((chunk.type === "reasoning-delta" || chunk.type === "text-delta") && chunk.text) {
+      if (!stream.rateStarted) {
+        stream.rateStarted = stream.lastEventAt;
+        stream.rateChars = 0;
+      } else stream.rateChars += Array.from(chunk.text).length;
+    }
     if (chunk.type === "reasoning-delta" && chunk.text) {
       stream.reasoning = `${stream.reasoning || ""}${chunk.text}`.slice(-1200);
       const activity = { active: true, kind: "thinking", label: "Thinking", text: compactRecentText(stream.reasoning, 110) };
@@ -6975,6 +7010,7 @@ async function handleLiveEvent(payload) {
   }
 
   if (["tool/call", "tool/code-dispatch-start"].includes(event.type)) {
+    stream.rateStarted = null;
     const activity = { active: true, kind: "tool", label: "Using tool", text: event.data?.name || "tool" };
     stream.text = "";
     stream.reasoning = "";
@@ -7010,6 +7046,7 @@ async function handleLiveEvent(payload) {
   // turn whose chunks arrived over assistant-stream left the transcript stale
   // until the next dashboard poll noticed.
   if (event.type === "assistant/message") {
+    stream.rateStarted = null;
     if (sessionId === state.selectedSessionId) await refreshHistoryAfterLiveMessage(sessionId);
     announceAssistantMessage(sessionId, event.data?.message);
     return;
