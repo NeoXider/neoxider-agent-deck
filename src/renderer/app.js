@@ -10452,7 +10452,7 @@ if (screenshotFixture) {
       setTab("agents");
       const spendNow = Date.now();
       state.dashboard = { harness: true, sessions: [
-        // A priced hosted model next to a local build of Qwen3.8 27B, priced as that model.
+        // A paid route beside a local Qwen build with a hosted comparison.
         { sessionId: "demo-spend-card", title: "Costed session", updatedAt: spendNow, running: false, state: "idle", projections: { values: {
           contextPressure: { projectedTokens: 24000, contextWindow: 131072 },
           modelSelection: { lastUsed: { provider: "anthropic", model: "claude-opus-5-5" } },
@@ -10602,7 +10602,7 @@ if (screenshotFixture) {
         ipc: used("deck-ipc", "anthropic", "claude-sonnet-5-5", [4_200, 18_400, 812_000, 41_000]),
         preload: used("deck-preload", "anthropic", "claude-sonnet-5-5", [1_000, 5_000, 100_000, 10_000]),
         notes: used("deck-notes", "anthropic", "claude-haiku-5-5", [2_000, 30_000, 400_000, 20_000]),
-        shots: used("deck-shots", "openai", "gpt-6-sol", [5, 5, 0, 0]),
+        shots: used("deck-shots", "custom", "unlisted-model", [5, 5, 0, 0]),
       };
       state.dashboard = { harness: true, sessions: [{
         sessionId: "deck-parent", title: "Ship Deck 1.1", updatedAt: now, running: true, runningSince: now - 262_000, state: "working", preview: "",

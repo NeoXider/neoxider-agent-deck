@@ -508,6 +508,7 @@ function attachScreenshotHarness({
             statsCardVisible: Boolean(document.querySelector('.chat-tooltip.stats-card:popover-open')),
             statsCardSections: document.querySelectorAll('.chat-tooltip.stats-card .stats-section').length,
             statsCardSpend: document.querySelector('.chat-tooltip.stats-card .stats-hero b')?.textContent || '',
+            statsCardFoot: document.querySelector('.chat-tooltip.stats-card .stats-foot')?.textContent || '',
             statsCardSpendLines: document.querySelector('.chat-tooltip.stats-card .stats-hero b')?.getClientRects().length || 0,
             sessionPickerGroups: document.querySelectorAll('#sessionOptions > .picker-session-group').length,
             chatSessionPickerAbsent: !document.querySelector('#sessionButton, #sessionMenu, #sessionOptions'),
@@ -674,6 +675,8 @@ function attachScreenshotHarness({
             })(),
             sessionMetaSpendCount: [...document.querySelectorAll('#sessions .session-meta-text')]
               .filter((node) => node.textContent.includes('~$')).length,
+            sessionMetaFreeCount: [...document.querySelectorAll('#sessions .session-meta-text')]
+              .filter((node) => node.textContent.endsWith(' · free')).length,
             contextVisible: (() => {
               const rect = document.querySelector('#contextMeter')?.getBoundingClientRect();
               return Boolean(rect && rect.width > 0 && rect.height > 0);

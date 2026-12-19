@@ -37,7 +37,7 @@ const cases = [
   // Hovering the context meter: spend, turns, tokens, cache and time for the open chat.
   { name: "context-stats", tab: "chat", fixture: "context-stats", width: 420, height: 620, expect: { statsCardVisible: true, statsCardSpend: "~$4.36", statsCardSpendLines: 1 }, min: { statsCardSections: 4 } },
   // A local Qwen3.8 Flash build at Qwen's list price: the long note beside the amount wraps, the amount does not.
-  { name: "context-stats-local", tab: "chat", fixture: "context-stats-local", width: 420, height: 620, expect: { statsCardVisible: true, statsCardSpend: "~$7.86", statsCardSpendLines: 1 }, min: { statsCardSections: 4 } },
+  { name: "context-stats-local", tab: "chat", fixture: "context-stats-local", width: 420, height: 620, expect: { statsCardVisible: true, statsCardSpend: "Free", statsCardFoot: "Hosted equivalent on Qwen3.8 Flash ~$7.86. Excluded from API spend.", statsCardSpendLines: 1 }, min: { statsCardSections: 4 } },
   { name: "offline", tab: "chat", fixture: "offline", expect: { offlineBanners: 1, startHarnessButtons: 1, startHarnessText: "Start", startHarnessButtonVisible: true, startHarnessButtonDisabled: false, startHarnessTextPainted: true, headerStateText: "", contextUnavailable: true }, min: { composerTextareaWidth: 220, startHarnessTextWidth: 18, startHarnessBrightPixels: 20 } },
   { name: "harness-crash", tab: "chat", fixture: "harness-crash", expect: { offlineBanners: 1, startHarnessText: "Restart now", startHarnessButtonVisible: true, startHarnessButtonDisabled: false } },
   { name: "harness-crash-gave-up", tab: "chat", fixture: "harness-crash-gave-up", expect: { offlineBanners: 1, startHarnessText: "Restart", startHarnessButtonVisible: true } },
@@ -61,7 +61,7 @@ const cases = [
     contextUnavailable: false,
     contextTitle: "Context: 24k / 131k tokens · session spend ~$14.91",
   }, min: { sessionSpendWidth: 40 } },
-  { name: "spend-agents", tab: "agents", fixture: "spend-agents", expect: { sessionMetaSpendCount: 2 } },
+  { name: "spend-agents", tab: "agents", fixture: "spend-agents", expect: { sessionMetaSpendCount: 1, sessionMetaFreeCount: 1 } },
   { name: "spend-chat-360", tab: "chat", fixture: "spend-chat", width: 360, height: 500, expect: { sessionSpendAmount: "~$14.91", contextValue: "18%" }, min: { sessionSpendWidth: 40 } },
   // The chat runs "Smart"; the menu lists the roster with the broken preset disabled.
   { name: "preset-picker", tab: "chat", fixture: "preset-picker", width: 420, height: 620, expect: { presetButtonText: "Smart", presetButtonLabelShown: true, presetChipClear: true, presetMenuOpen: true, presetOptions: 5, presetSelected: "Smart", presetDisabled: 1, presetMenuInView: true, sessionSpendAmount: "~$14.91" } },
