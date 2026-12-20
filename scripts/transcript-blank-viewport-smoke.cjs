@@ -86,7 +86,45 @@ async function main() {
   await arrivalPhase(win);
   await toolHistoryPhase(win);
   await questionRailPhase(win);
+  await activeStartupPhase(win);
   win.destroy(); clearTimeout(deadline); app.quit();
+}
+
+async function activeStartupPhase(win) {
+  const sessionId = "active-startup";
+  ipcMain.removeHandler("history");
+  ipcMain.handle("dashboard", () => ({
+    ok: true, harness: true, workspaces: [],
+    sessions: [{ sessionId, title: "Active chat", running: true, state: "working", updatedAt: 55, projections: { values: {} } }],
+  }));
+  let reads = 0;
+  ipcMain.handle("history", (_event, id) => {
+    assert.equal(id, sessionId);
+    reads++;
+    return { hasOlder: false, revision: "first", messages: reads === 1 ? [] : [
+      { role: "user", seq: 1, text: "Existing question" },
+      { role: "assistant", seq: 2, text: "Previous reply" },
+    ] };
+  });
+  const report = await win.webContents.executeJavaScript(`(async () => {
+    const id = "active-startup";
+    state.tab = "chat";
+    state.selectedSessionId = id;
+    invalidateSelectedHistoryVersion();
+    state.queuedPromptsBySession.set(id, []);
+    state.commandsLoadedSessionId = id;
+    state.modelCatalog = {groups: []};
+    state.liveStreamsBySession.set(id, { active: true, text: "", lastEventAt: Date.now() });
+    await performRefresh();
+    const waiting = transcriptAwaitingHistory() && !document.querySelector("#messages .empty-state");
+    await performRefresh();
+    await performRefresh();
+    return { waiting, history: document.querySelector("#messages").textContent.includes("Previous reply"),
+      marks: document.querySelectorAll("#messageMarks .message-mark").length, active: state.liveStreamsBySession.get(id).active };
+  })()`);
+  assert.deepEqual(report, { waiting: true, history: true, marks: 1, active: true });
+  assert.equal(reads, 2, "retry the empty baseline once and let the active stream take over");
+  console.log("active startup", JSON.stringify(report));
 }
 
 async function questionRailPhase(win) {

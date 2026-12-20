@@ -6790,7 +6790,7 @@ async function refreshHistory({ priority = false, force = false } = {}) {
   const streamAtRequest = state.liveStreamsBySession.get(sessionId);
   state.historyBusy = true;
   try {
-    const revision = state.historyLoadedSessionId === sessionId ? state.historyLoadedRevision : null;
+    const revision = state.historyLoadedSessionId === sessionId && state.currentMessages.length ? state.historyLoadedRevision : null;
     const view = await window.widget.history(sessionId, revision === null ? undefined : { revision });
     noteHistoryUsage(sessionId, view);
     if (requestSequence !== state.historyRequestSequence || sessionId !== state.selectedSessionId) return "superseded";
@@ -6801,7 +6801,7 @@ async function refreshHistory({ priority = false, force = false } = {}) {
     if (streamAtRequest?.disconnected && !streamAtRequest.active && state.liveStreamsBySession.get(sessionId) === streamAtRequest) {
       state.liveStreamsBySession.delete(sessionId);
     }
-    const rendererAlreadyHasRevision = state.historyLoadedSessionId === sessionId && state.historyLoadedRevision !== null;
+    const rendererAlreadyHasRevision = revision !== null;
     const sameRevision = view.revision !== null && view.revision !== undefined
       && Object.is(state.historyLoadedRevision, view.revision);
     // Backend cache hits can follow a superseded request whose messages never
@@ -6812,8 +6812,17 @@ async function refreshHistory({ priority = false, force = false } = {}) {
     if (view.revision !== null && view.revision !== undefined) state.historyLoadedRevision = view.revision;
     state.historyHasOlder = Boolean(view.hasOlder);
     const marksChanged = globalThis.setMessageMarkArchive?.(sessionId, view);
-    if (state.historyPendingSessionId === sessionId) state.historyPendingSessionId = null;
     const messages = skipReconciliation ? state.currentMessages : view.messages || [];
+    if (messages.length === 0 && !view.hasOlder && state.liveStreamsBySession.get(sessionId)?.active) {
+      // The stream can connect before the first durable event. An empty
+      // snapshot cannot serve as a baseline for the entire running turn.
+      state.historyLoadedSessionId = null;
+      state.historyLoadedRevision = null;
+      state.historyPendingSessionId = sessionId;
+      renderMessages(messages);
+      return "waiting";
+    }
+    if (state.historyPendingSessionId === sessionId) state.historyPendingSessionId = null;
     state.historyLoadedPreview = latestAssistantPreview(messages);
     if (chatVisual) {
       const historySession = state.dashboard?.sessions?.find((session) => session.sessionId === sessionId);
@@ -7523,7 +7532,10 @@ async function performRefresh() {
       selectedStream.active = false;
       selectedStream.activity = null;
     }
-    const selectedStreamUsable = Boolean(selectedStream?.active);
+    // A live stream covers deltas, never the existing conversation. Fetch
+    // the initial history even if the stream connected before the dashboard.
+    const needsHistory = state.historyLoadedSessionId !== state.selectedSessionId;
+    const selectedStreamUsable = Boolean(selectedStream?.active) && !needsHistory;
     if (chatVisual && dashboard.harness) chatVisual.notePoll(state.selectedSessionId, {
       running: selectedRunning || Boolean(selectedStream?.active),
       runningSince: selectedSession?.runningSince,
@@ -7567,11 +7579,19 @@ async function performRefresh() {
     renderQueuedPrompts();
     if (globalThis.subagentViewActive?.()) renderSubagentBar();
     if (!dashboard.harness) return;
+    const opening = state.tab === "chat" && state.selectedSessionId && needsHistory;
+    if (opening && !state.historyBusy) {
+      if (!state.currentMessages.length && !state.historyLoadErrors.has(state.selectedSessionId)) {
+        state.historyPendingSessionId = state.selectedSessionId;
+        renderMessages([]);
+      }
+      await refreshHistory();
+    }
     if (state.selectedSessionId && !state.queuedPromptsBySession.has(state.selectedSessionId)) await loadQueue(state.selectedSessionId);
     if (!state.modelCatalog) await loadModels();
     if (state.commandsLoadedSessionId !== state.selectedSessionId) await loadCommands();
     if (!state.workspacesLoaded) await loadWorkspaces();
-    if (state.tab === "chat") {
+    if (state.tab === "chat" && !opening) {
       if (!state.selectedSessionId) await refreshHistory();
       else if (!selectedStreamUsable && (!selectedHistoryIsCurrent(selectedSession) || selectedPreviewChanged(selectedSession))) await refreshHistory();
     }

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.3] - 2026-12-20
+
+- Restore the conversation on startup even if a live stream connects before the first history read. Retry a transient empty snapshot and keep the loading indicator visible until the initial conversation arrives.
+
 ## [1.4.2] - 2026-12-20
 
 - Keep the question navigator visible even when the chat fits in the window or the latest page contains only agent activity.
