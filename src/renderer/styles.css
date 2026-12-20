@@ -569,14 +569,15 @@ body[data-chat-state="tool"] .widget-shell::after { animation:chat-glow-breathe 
 .message-marks.has-marks { display:block; }
 .message-marks::-webkit-scrollbar { display:none; }
 .message-marks-track { position:relative; width:100%; }
-.messages-wrap.has-marks .messages { padding-right:32px; }
+.messages-wrap.has-marks .messages { padding-right:36px; }
 .message-marks.fade-top { mask-image:linear-gradient(to bottom, transparent, #000 18px); }
 .message-marks.fade-bottom { mask-image:linear-gradient(to top, transparent, #000 18px); }
 .message-marks.fade-top.fade-bottom { mask-image:linear-gradient(to bottom, transparent, #000 18px, #000 calc(100% - 18px), transparent); }
 /* The tick reads as 2px; the transparent 24x10 button is the actual hit target. */
 .message-mark { position:absolute; right:0; width:24px; height:10px; padding:0; border:0; border-radius:3px; background:none; cursor:pointer; }
 .message-mark::after { content:""; position:absolute; right:0; top:50%; width:18px; height:2px; border-radius:2px; background:color-mix(in srgb, var(--text) 32%, transparent); transform:translateY(-50%) scaleX(.6); transform-origin:right; transition:background var(--dur-1) ease, transform var(--dur-2) var(--ease-out); }
-.message-mark.unloaded::after { background:color-mix(in srgb, var(--text) 18%, transparent); }
+.message-mark.unloaded::after { background:color-mix(in srgb, var(--text) 36%, transparent); }
+.message-marks[aria-busy="true"] .message-mark { cursor:progress; }
 .message-mark[aria-current="true"]::after { background:var(--mint); transform:translateY(-50%) scaleX(1); }
 .message-mark:hover::after, .message-mark:focus-visible::after { background:var(--text); transform:translateY(-50%) scaleX(1); }
 .message-mark:focus-visible { outline:0; background:color-mix(in srgb, var(--mint) 16%, transparent); }

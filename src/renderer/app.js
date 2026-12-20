@@ -4062,6 +4062,8 @@ let messageMarkEntries = [];
 let messageMarkActive = -1;
 let messageMarksPointerInside = false;
 let messageMarksFrame = 0;
+let messageMarkSeek = null;
+let messageMarkArchive = null;
 const MESSAGE_PIN_MS = 1600;
 const MESSAGE_PIN_OFFSET = 6;
 function activeMessageScrollPin() {
@@ -4157,13 +4159,51 @@ function ensureMessageRendered(msgIndex) {
   return true;
 }
 
+function setMessageMarkArchive(sessionId, view) {
+  const entries = Array.isArray(view?.earlierPrompts) ? view.earlierPrompts : [];
+  const signature = JSON.stringify(entries);
+  const changed = messageMarkArchive?.sessionId !== sessionId || messageMarkArchive?.signature !== signature;
+  messageMarkArchive = { sessionId, entries, oldest: view?.oldest, signature };
+  return changed;
+}
+
+async function seekEarlierPrompt(mark) {
+  const sessionId = state.selectedSessionId;
+  const seek = { sessionId, seq: mark.seq };
+  messageMarkSeek = seek;
+  const rail = $("#messageMarks");
+  rail.setAttribute("aria-busy", "true");
+  try {
+    while (messageMarkSeek === seek && state.selectedSessionId === sessionId) {
+      const index = state.currentMessages.findIndex(message => message.role === "user" && !message.command
+        && message.seq >= mark.seq && (mark.end == null || message.seq < mark.end));
+      if (index >= 0) { scrollToUserMessage(index); return; }
+      if (!state.historyHasOlder || messageMarkArchive?.oldest <= mark.seq) break;
+      if (state.historyOlderLoading) {
+        await new Promise(resolve => setTimeout(resolve, 80));
+        continue;
+      }
+      const previous = messageMarkArchive?.oldest;
+      const status = await loadOlderHistory({ seek: true });
+      if (status !== "applied" || (state.historyHasOlder && !(messageMarkArchive?.oldest < previous))) break;
+    }
+    if (messageMarkSeek === seek && state.selectedSessionId === sessionId) {
+      showToast("Could not load this question. Try again.", "alert", { kind: "error" });
+    }
+  } finally {
+    if (messageMarkSeek === seek) messageMarkSeek = null;
+    if (!messageMarkSeek) rail.removeAttribute("aria-busy");
+  }
+}
+
 function renderMessageMarks() {
   const rail = $("#messageMarks");
   const root = $("#messages");
   const messages = state.currentMessages;
-  const entries = [];
+  const entries = messageMarkArchive?.sessionId === state.selectedSessionId && state.historyHasOlder
+    ? messageMarkArchive.entries.map(mark => ({ ...mark, msgIndex: -1 })) : [];
   for (let index = 0; index < messages.length; index += 1) {
-    if (messages[index]?.role === "user") entries.push({
+    if (messages[index]?.role === "user" && !messages[index].command) entries.push({
       msgIndex: index,
       label: compactText(messages[index]?.text || "Message with attachments", 280),
     });
@@ -4176,7 +4216,7 @@ function renderMessageMarks() {
     messageMarkEntries = entries;
     messageMarkActive = -1;
   }
-  const visible = entries.length > 0 && root.scrollHeight - root.clientHeight > 4;
+  const visible = entries.length > 0;
   rail.classList.toggle("has-marks", visible);
   root.parentElement?.classList.toggle("has-marks", visible);
   rail.dataset.turnCount = String(entries.length);
@@ -4214,11 +4254,17 @@ function drawMessageMarks() {
       tick.className = "message-mark";
       tick.setAttribute("aria-controls", "messages");
       // Always resolve the live message, including unloaded transcript windows.
-      tick.addEventListener("click", () => scrollToUserMessage(Number(tick.dataset.msgIndex)));
+      tick.addEventListener("click", () => {
+        const entry = messageMarkEntries[Number(tick.dataset.ordinal)];
+        if (!entry) return;
+        if (entry.msgIndex < 0) { void seekEarlierPrompt(entry); return; }
+        messageMarkSeek = null;
+        scrollToUserMessage(Number(tick.dataset.msgIndex));
+      });
     }
-    const loaded = mark.msgIndex >= transcriptViewStart && mark.msgIndex < transcriptViewEnd;
+    const loaded = mark.msgIndex >= 0 && mark.msgIndex >= transcriptViewStart && mark.msgIndex < transcriptViewEnd;
     const tabIndex = ordinal === (focused ? Number(focused.dataset.ordinal) : messageMarkActive) ? 0 : -1;
-    const signature = JSON.stringify([ordinal, mark.msgIndex, mark.label, loaded, messageMarkActive === ordinal, tabIndex]);
+    const signature = JSON.stringify([ordinal, messageMarkEntries.length, mark.msgIndex, mark.label, loaded, messageMarkActive === ordinal, tabIndex]);
     if (tick.messageMarkSignature === signature) return tick;
     tick.messageMarkSignature = signature;
     tick.style.top = `${MESSAGE_RAIL_INSET + ordinal * MESSAGE_MARK_SPACING}px`;
@@ -6553,7 +6599,8 @@ const sessionViewCache = new Map();
 
 function rememberSessionView(sessionId, view = null) {
   const value = view || (state.historyLoadedSessionId === sessionId
-    ? { messages: state.currentMessages, revision: state.historyLoadedRevision, hasOlder: state.historyHasOlder, updatedAt: state.historyLoadedUpdatedAt }
+    ? { messages: state.currentMessages, revision: state.historyLoadedRevision, hasOlder: state.historyHasOlder, updatedAt: state.historyLoadedUpdatedAt,
+      ...(messageMarkArchive?.sessionId === sessionId ? { earlierPrompts: messageMarkArchive.entries, oldest: messageMarkArchive.oldest } : {}) }
     : null);
   if (!sessionId || !Array.isArray(value?.messages) || value.revision == null) return;
   sessionViewCache.delete(sessionId);
@@ -6563,6 +6610,8 @@ function rememberSessionView(sessionId, view = null) {
 
 function restoreSessionView(sessionId) {
   const view = sessionId ? sessionViewCache.get(sessionId) : null;
+  messageMarkSeek = null;
+  setMessageMarkArchive(sessionId, view);
   if (!view) return null;
   state.historyLoadedSessionId = sessionId;
   state.historyLoadedRevision = view.revision;
@@ -6585,7 +6634,8 @@ function prefetchSessionView(sessionId) {
   Promise.resolve(window.widget.history(sessionId)).then((view) => {
     noteHistoryUsage(sessionId, view);
     if (sessionId === state.selectedSessionId || !Array.isArray(view?.messages)) return;
-    rememberSessionView(sessionId, { messages: view.messages, revision: view.revision, hasOlder: Boolean(view.hasOlder), updatedAt: session?.updatedAt });
+    rememberSessionView(sessionId, { messages: view.messages, revision: view.revision, hasOlder: Boolean(view.hasOlder), updatedAt: session?.updatedAt,
+      earlierPrompts: view.earlierPrompts, oldest: view.oldest });
   }).catch(() => {}).finally(() => { sessionPrefetchInFlight = false; });
 }
 
@@ -6601,7 +6651,7 @@ document.addEventListener("pointerover", (event) => {
 // loaded. The rows on screen keep their place: the window's indexes move down by however many
 // messages were put in front of them.
 let olderHistoryRetryAt = 0;
-async function loadOlderHistory() {
+async function loadOlderHistory({ seek = false } = {}) {
   const sessionId = state.selectedSessionId;
   if (!sessionId || state.historyOlderLoading || !state.historyHasOlder || state.historyLoadedSessionId !== sessionId
       || state.harnessOffline || Date.now() < olderHistoryRetryAt) return "idle";
@@ -6609,13 +6659,14 @@ async function loadOlderHistory() {
   const before = state.currentMessages;
   renderMessages(before);
   try {
-    const view = await window.widget.history(sessionId, { older: true });
+    const view = await window.widget.history(sessionId, { older: true, ...(seek ? { seek } : {}) });
     noteHistoryUsage(sessionId, view);
     if (sessionId !== state.selectedSessionId || state.historyLoadedSessionId !== sessionId || !Array.isArray(view?.messages)) return "superseded";
     // A refresh that left before this page landed would answer without it.
     state.historyRequestSequence += 1;
     state.historyBusy = false;
     state.historyHasOlder = Boolean(view.hasOlder);
+    setMessageMarkArchive(sessionId, view);
     if (view.revision !== null && view.revision !== undefined) state.historyLoadedRevision = view.revision;
     const rows = transcriptRows(view.messages);
     const added = prependedMessageCount(before, rows);
@@ -6760,6 +6811,7 @@ async function refreshHistory({ priority = false, force = false } = {}) {
     state.historyLoadedUpdatedAt = selectedSessionUpdatedAt(sessionId);
     if (view.revision !== null && view.revision !== undefined) state.historyLoadedRevision = view.revision;
     state.historyHasOlder = Boolean(view.hasOlder);
+    const marksChanged = globalThis.setMessageMarkArchive?.(sessionId, view);
     if (state.historyPendingSessionId === sessionId) state.historyPendingSessionId = null;
     const messages = skipReconciliation ? state.currentMessages : view.messages || [];
     state.historyLoadedPreview = latestAssistantPreview(messages);
@@ -6775,6 +6827,8 @@ async function refreshHistory({ priority = false, force = false } = {}) {
       });
     }
     setActivity(commandFeedbackFor(sessionId)?.activity || view.activity || null);
+    // Older turn previews can change independently of the visible event slice.
+    if (skipReconciliation && marksChanged) renderMessageMarks();
     if (skipReconciliation) {
       paintLiveAssistant();
       globalThis.rememberSessionView?.(sessionId);
@@ -9179,6 +9233,7 @@ $("#messageMarks").addEventListener("keydown", event => {
   drawMessageMarks();
 });
 $("#scrollLatestButton").addEventListener("click", async () => {
+  messageMarkSeek = null;
   // The pill can outrun the transcript: refresh first so the jump lands on the
   // messages it promised, not on a window that has since moved on.
   if (transcriptHiddenNewerCount() > 0) {

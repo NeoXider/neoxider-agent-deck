@@ -488,7 +488,7 @@ function messagesFromHistory(entries) {
     } else if (event.type === "command/run" && event.data.source && event.data.source.kind === "user") {
       if (hiddenCommandIds.has(String(event.data.commandId || ""))) continue;
       const text = `/${event.data.name}${event.data.args || ""}`;
-      messages.push({ role: "user", text, time: event.time, seq: event.seq });
+      messages.push({ role: "user", command: event.data.name, text, time: event.time, seq: event.seq });
     } else if (event.type === "command/done" && event.data.text) {
       if (hiddenCommandIds.has(String(event.data.commandId || ""))) continue;
       messages.push({

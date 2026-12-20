@@ -85,7 +85,51 @@ async function main() {
   assert.ok(result.errorVisible, 'A model connection error must remain visible at latest');
   await arrivalPhase(win);
   await toolHistoryPhase(win);
+  await questionRailPhase(win);
   win.destroy(); clearTimeout(deadline); app.quit();
+}
+
+async function questionRailPhase(win) {
+  ipcMain.removeHandler('history');
+  let pages = 0;
+  ipcMain.handle('history', (_event, sessionId, options) => {
+    assert.equal(sessionId, 'older-questions');
+    assert.equal(options.older, true);
+    assert.equal(options.seek, true);
+    pages++;
+    const messages = [{ role: 'assistant', seq: 301, text: 'Recent answer' }];
+    if (pages === 2) messages.unshift({ role: 'user', seq: 3, text: 'Earlier question' });
+    return { messages, earlierPrompts: pages === 1 ? [{ seq: 1, label: 'Earlier question' }] : [],
+      oldest: pages === 1 ? 100 : null, revision: String(pages), hasOlder: pages === 1 };
+  });
+  const report = await win.webContents.executeJavaScript(`(async () => {
+    const rail = document.querySelector('#messageMarks');
+    const log = document.querySelector('#messages');
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const visible = () => rail.clientWidth > 0 && rail.querySelector('.message-mark')?.clientHeight > 0;
+    state.historyLoadedSessionId = state.selectedSessionId = 'single';
+    state.historyHasOlder = false;
+    state.messagesStickToBottom = true;
+    renderMessages([{role:'user', seq:1, text:'Short question'}]);
+    await wait(100);
+    const short = visible() && log.scrollHeight <= log.clientHeight + 4;
+    const gutter = rail.getBoundingClientRect().left - log.querySelector('.bubble.user').getBoundingClientRect().right;
+    state.historyLoadedSessionId = state.selectedSessionId = 'older-questions';
+    state.historyHasOlder = true;
+    setMessageMarkArchive(state.selectedSessionId, {earlierPrompts:[{seq:1,label:'Earlier question'}], oldest:300});
+    renderMessages([{role:'assistant', seq:301, text:'Recent answer'}]);
+    const unloaded = visible() && rail.querySelector('.message-mark').dataset.msgIndex === '-1';
+    rail.querySelector('.message-mark').click();
+    for (let i=0; i<80 && rail.hasAttribute('aria-busy'); i++) await wait(40);
+    const jumped = state.currentMessages[state.messageMarkFlashIndex]?.text === 'Earlier question';
+    const unique = rail.dataset.turnCount === '1' && rail.querySelectorAll('[aria-current=true]').length === 1;
+    state.selectedSessionId = 'fresh';
+    renderMessages([]);
+    return { short, clear: gutter >= 8 && gutter <= 18, unloaded, jumped, unique, cleared: !visible() };
+  })()`);
+  assert.equal(pages, 2);
+  assert.deepEqual(report, { short: true, clear: true, unloaded: true, jumped: true, unique: true, cleared: true });
+  console.log('question rail', JSON.stringify(report));
 }
 
 // A page full of calls collapses into one row. The follow-up pages need to

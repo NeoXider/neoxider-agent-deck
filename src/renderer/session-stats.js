@@ -14,7 +14,7 @@ function statsSession() {
 function transcriptCounts(messages = state.currentMessages || []) {
   const counts = { turns: 0, replies: 0, tools: 0, failedTools: 0 };
   for (const message of messages) {
-    if (message?.role === "user") counts.turns += 1;
+    if (message?.role === "user" && !message.command) counts.turns += 1;
     else if (message?.role === "assistant" && message.text) counts.replies += 1;
     else if (message?.role === "tool") {
       const calls = message.toolRun || [message];

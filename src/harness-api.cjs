@@ -197,9 +197,8 @@ class HarnessApi {
       const throughSeq = Number.isFinite(snapshot.cursor) ? snapshot.cursor : null;
       return {
         events: Array.isArray(snapshot.records) ? snapshot.records : [],
-        // session/page cannot be walked without the cursor: the next fetch would land
-        // back in this branch, return the identical page and fail as "no progress",
-        // taking the whole transcript down. Serve the snapshot as the complete answer.
+        // A missing cursor makes session/page unavailable.
+        turnOutline: snapshot.projections?.values?.turnOutline,
         hasMore: Boolean(snapshot.hasMore) && throughSeq !== null,
         throughSeq,
       };
@@ -434,7 +433,7 @@ class HarnessApi {
     // The worker reader speaks the legacy wire only; remote generations read pages
     // through follow snapshots and session/page instead.
     if (!remote && this.historyReader && this._historyReaderUrl === this.baseUrl && this.fetch === globalThis.fetch && this.rpc === HarnessApi.prototype.rpc) return this.historyReader.read(sessionId, options);
-    return readHistory(this, sessionId, { older: options?.older === true });
+    return readHistory(this, sessionId, { older: options?.older === true, seek: options?.seek === true });
   }
 
   async createSession(options = {}) {

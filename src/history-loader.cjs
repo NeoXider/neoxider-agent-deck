@@ -78,23 +78,43 @@ function createAttachmentCache(limitBytes = ATTACHMENT_CACHE_BYTES) {
 // The cache keeps the whole range a chat has loaded: a refresh merges its short newest page onto
 // it, and each older page extends it. Reads of one chat run one at a time, so a refresh that
 // started before an older page landed cannot write back a range without it.
-async function readHistory(api, sessionId, { older = false } = {}) {
+async function readHistory(api, sessionId, { older = false, seek = false } = {}) {
   const key = String(sessionId || "");
   api.historyQueues ||= new Map();
   const previous = api.historyQueues.get(key) || Promise.resolve();
-  const next = previous.catch(() => {}).then(() => readHistoryNow(api, sessionId, key, older));
+  const next = previous.catch(() => {}).then(() => readHistoryNow(api, sessionId, key, older, seek));
   api.historyQueues.set(key, next);
   try { return await next; }
   finally { if (api.historyQueues.get(key) === next) api.historyQueues.delete(key); }
 }
 
-async function readHistoryNow(api, sessionId, key, older) {
+// A DSH outline entry points to turn/start, not to the subsequent user
+// message. A partial page can already contain that prompt. Keep just the
+// missing prefix, excluding autonomous turns and duplicate loaded prompts.
+function earlierPrompts(outline, oldest, messages) {
+  if (!Array.isArray(outline) || oldest === null) return [];
+  const firstUser = messages.find(message => message.role === "user" && !message.command && Number.isSafeInteger(message.seq));
+  const marks = [];
+  for (let index = 0; index < outline.length; index++) {
+    const item = outline[index];
+    if (!Number.isSafeInteger(item?.seq) || item.seq < 0 || item.seq >= oldest) continue;
+    if (typeof item.prompt !== "string" || !item.prompt.trim()) continue;
+    const end = outline[index + 1]?.seq ?? Infinity;
+    if (firstUser && firstUser.seq >= item.seq && firstUser.seq < end &&
+        firstUser.text?.replace(/\s+/g, " ").trim().startsWith(item.prompt.replace(/…$/, ""))) continue;
+    marks.push({ seq: item.seq, label: item.prompt.slice(0, 100), ...(Number.isSafeInteger(end) ? { end } : {}) });
+  }
+  return marks;
+}
+
+async function readHistoryNow(api, sessionId, key, older, seek) {
   const remote = await api.ensureRemote();
   const cached = api.cachedHistory(key);
   const cachedEvents = cached?.events || [];
   let entries;
   let hasOlder;
   let throughSeq = cached?.throughSeq ?? null;
+  let turnOutline = cached?.turnOutline;
   if (older && cached) {
     const { oldest } = seqRange(cachedEvents);
     // A remote page is walked with the snapshot's cursor; without one there is nowhere to go.
@@ -103,7 +123,7 @@ async function readHistoryNow(api, sessionId, key, older) {
       entries = cachedEvents;
       hasOlder = false;
     } else {
-      const page = await api.fetchHistoryPage(remote, sessionId, { maxMessages: HISTORY_TAIL_MESSAGES, beforeSeq: oldest, throughSeq });
+      const page = await api.fetchHistoryPage(remote, sessionId, { maxMessages: seek && remote ? 480 : HISTORY_TAIL_MESSAGES, beforeSeq: oldest, throughSeq });
       // Older pages give up their image previews: the newest messages own that budget.
       const earlier = boundedHistoryEntries(page.events || [], 0).filter((entry) => seqOf(entry) !== null && seqOf(entry) < oldest);
       entries = mergeEntries(earlier, cachedEvents);
@@ -123,6 +143,7 @@ async function readHistoryNow(api, sessionId, key, older) {
       fresh = boundedHistoryEntries(page.events || []);
     }
     if (page.throughSeq !== undefined) throughSeq = page.throughSeq;
+    if (Array.isArray(page.turnOutline)) turnOutline = page.turnOutline;
     if (!fresh.length && warm) {
       // A restarting or re-indexing Harness can answer with nothing for a chat that has a
       // conversation. That is a fault, not a compaction: keep what was there.
@@ -144,9 +165,12 @@ async function readHistoryNow(api, sessionId, key, older) {
   const hydrated = await hydrateHistoryImages(entries, (reference) => readCachedAttachment(api, remote, sessionId, reference));
   const events = boundedHistoryEntries(hydrated);
   const revision = historyRevision(events);
-  api.cacheHistory(key, { events, revision, hasOlder, throughSeq });
+  api.cacheHistory(key, { events, revision, hasOlder, throughSeq, turnOutline });
+  const messages = messagesFromHistory(events);
+  const oldest = hasOlder ? seqRange(events).oldest : null;
   return {
-    messages: messagesFromHistory(events),
+    messages,
+    ...(Array.isArray(turnOutline) ? { earlierPrompts: earlierPrompts(turnOutline, oldest, messages), oldest } : {}),
     activity: activityFromHistory(events),
     revision,
     unchanged: cached?.revision === revision,

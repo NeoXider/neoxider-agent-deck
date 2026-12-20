@@ -7,6 +7,35 @@ const legacyFetch = async () => ({ ok: true, status: 200 });
 const png = (byte) => Buffer.alloc(64, byte).toString("base64");
 const userText = (seq, text = `message-${seq}`) => ({ event: { type: "user/message", seq, data: { source: { kind: "user" }, content: [{ type: "text", text }] } } });
 
+test("DSH outline supplies missing prompts across tool-only pages and drops marks when their messages arrive", async () => {
+  const api = new HarnessApi(undefined, legacyFetch, { historyWorker: false });
+  const turnOutline = [
+    { turn: 1, seq: 5, prompt: "First", response: "omitted" },
+    { turn: 2, seq: 20, prompt: "", response: "automatic job" },
+    { turn: 3, seq: 40, prompt: "Last…", response: "omitted" },
+  ];
+  const pages = [];
+  api.ensureRemote = async () => ({ call: async (method, { request }) => {
+    assert.equal(method, "session/page");
+    pages.push(request);
+    if (pages.length === 1) return { records: [userText(43, "Last question")], hasMore: true };
+    return { records: [userText(6, "First")], hasMore: false };
+  } });
+  api.remoteChannelFirstFrame = async () => ({
+    cursor: 87, records: [{ event: { type: "tool/call", seq: 82, data: { callId: "x", name: "run_code" } } }],
+    hasMore: true, projections: { values: { turnOutline } },
+  });
+  const initial = await api.history("long");
+  assert.deepEqual(initial.earlierPrompts, [{ seq: 5, end: 20, label: "First" }, { seq: 40, label: "Last…" }]);
+  const next = await api.history("long", { older: true, seek: true });
+  assert.deepEqual(next.earlierPrompts, [{ seq: 5, end: 20, label: "First" }]);
+  assert.equal(next.oldest, 43);
+  const all = await api.history("long", { older: true, seek: true });
+  assert.deepEqual(all.earlierPrompts, []);
+  assert.deepEqual(pages.map(r => [r.beforeSeq, r.throughSeq, r.maxMessages]), [[82, 87, 480], [43, 87, 480]]);
+  assert.deepEqual(all.messages.map(m => m.role), ["user", "user", "tool"]);
+});
+
 test("merging keeps one copy of each sequenced event, the newest version, in order", () => {
   const merged = mergeEntries(
     [userText(1), userText(3, "old three"), { event: { type: "note" } }],

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.2] - 2026-12-20
+
+- Keep the question navigator visible even when the chat fits in the window or the latest page contains only agent activity.
+- Use the Harness turn outline to show earlier questions before their messages load. Select a tick to load the relevant history and jump to the question.
+- Keep the right gutter clear of chat bubbles and omit autonomous turns and slash commands from question counts.
+
 ## [1.4.1] - 2026-12-20
 
 - Avoid writing the speed indicator's visibility attribute on unchanged polls. The Windows input regression caught this before 1.4.0 was published.

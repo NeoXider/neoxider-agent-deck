@@ -170,7 +170,7 @@ function registerIpcHandlers({
     }
   });
   handle("history", async (_event, sessionId, options) => {
-    const view = await api.history(sessionId, { older: options?.older === true });
+    const view = await api.history(sessionId, { older: options?.older === true, ...(options?.seek === true ? { seek: true } : {}) });
     if (options?.older !== true && typeof options?.revision === "string" && options.revision === view.revision) {
       return { ...view, messages: null, unchanged: true };
     }
