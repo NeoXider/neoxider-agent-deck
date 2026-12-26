@@ -20,6 +20,37 @@ app.whenReady().then(async () => {
   await new Promise(resolve => setTimeout(resolve, 1200));
   const run = script => win.webContents.executeJavaScript(script);
   await run(`window.perfHistory = Array.from({ length: 10000 }, (_, seq) => ({ role: seq % 2 ? 'assistant' : 'user', seq, text: 'Message ' + seq })); renderMessages(window.perfHistory);`);
+  const composer = await run(`(async () => {
+    const input = document.querySelector('#messageInput');
+    const form = document.querySelector('#chatForm');
+    const measure = value => {
+      input.value = value;
+      resizeMessageInput({ immediate: true });
+      return parseFloat(input.style.height);
+    };
+    form.classList.add('has-running');
+    const one = measure('/compact');
+    const two = measure('first' + String.fromCharCode(10) + 'second');
+    const long = measure('x'.repeat(6000));
+    const scroll = input.classList.contains('is-scrollable');
+    measure('/compact');
+    for (const mode of ['orb', 'edge']) {
+      applyWindowMode(mode);
+      resizeMessageInput({ immediate: true });
+      applyWindowMode('full');
+      await new Promise(resolve => requestAnimationFrame(resolve));
+    }
+    await new Promise(resolve => setTimeout(resolve, 450));
+    return { one, two, long, scroll, draft: input.value, restored: input.offsetHeight,
+      fits: input.scrollWidth <= input.clientWidth && form.scrollWidth <= form.clientWidth };
+  })()`);
+  console.log(composer);
+  assert.equal(composer.one, 34);
+  assert.ok(composer.two > composer.one && composer.two < composer.long);
+  assert.equal(composer.long, 174);
+  assert.ok(composer.scroll && composer.fits);
+  assert.equal(composer.draft, '/compact');
+  assert.equal(composer.restored, composer.one);
   const debug = win.webContents.debugger;
   debug.attach('1.3');
   await debug.sendCommand('HeapProfiler.enable');

@@ -161,7 +161,7 @@ test("an empty composer hides Send, and spend is priced where the session shows 
   assert.match(renderer, /function syncComposerEmptyState\(\)/);
   assert.match(renderer, /const empty = !input\.value\.trim\(\) && state\.pendingAttachments\.length === 0;/);
   assert.match(renderer, /form\.classList\.toggle\("composer-empty", empty\)/);
-  assert.match(renderer, /syncComposerEmptyState\(\);\s*\n\s*const height = /);
+  assert.match(renderer, /syncComposerEmptyState\(\);[\s\S]{0,300}const width = input\.offsetWidth/);
   assert.match(renderer, /syncComposerEmptyState\(\);\s*\n\s*restoreMessageLayoutSnapshot\(messageLayout\)/);
   assert.match(css, /\.composer\.composer-empty #sendButton \{ display:none; \}/);
   assert.match(css, /\.composer\.composer-empty \{ grid-template-columns:28px 28px minmax\(0,1fr\); \}/);
@@ -2452,7 +2452,7 @@ test("the solid window is a state of the full widget at rest, never of a fold or
   assert.match(renderer, /function fullWidgetAtRest\(\) \{[\s\S]{0,260}"mode-transition-in", "mode-transition-out", "mode-transition-pending", "first-visible-entry"/);
   assert.match(renderer, /if \(state\.windowMode === "full" && mode !== "full"\) await releaseWindowSurface\(\);/);
   assert.match(renderer, /state\.windowMode = mode;\r?\n  clearTimeout\(windowSurfaceTimer\);\r?\n  markWindowSurface\("clear"\);/);
-  assert.match(renderer, /if \(mode === "full"\) \{ restoreTranscriptAfterModeChange\(\); queueWindowSurfaceSettle\(\); \}/);
+  assert.match(renderer, /if \(mode === "full"\) \{\s*resizeMessageInput\(\{ immediate: true \}\);\s*restoreTranscriptAfterModeChange\(\);\s*queueWindowSurfaceSettle\(\);\s*\}/);
   // The main process releases it too, for mode changes the renderer did not start.
   assert.match(main, /if \(nextMode !== windowMode\) windowSurface\.release\(\);/);
   assert.match(main, /preferSteadyPresentation\(app\.commandLine\)/);

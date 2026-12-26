@@ -264,6 +264,7 @@ function compactRecentText(value, limit = 110) {
 }
 
 const COMPOSER_INPUT_MIN_HEIGHT = 34;
+const COMPOSER_INPUT_MAX_HEIGHT = 174;
 const COMPOSER_INPUT_MAX_VIEWPORT_RATIO = 1 / 3;
 const HISTORY_PREVIEW_BYTES_BUDGET = 1024 * 1024;
 const COMMAND_MENU_CHROME_HEIGHT = 46;
@@ -345,10 +346,19 @@ function resizeMessageInput({ immediate = false } = {}) {
   if (!input) return;
   const messageLayout = captureMessageLayoutSnapshot();
   if (messageInputResizeFrame) cancelAnimationFrame(messageInputResizeFrame);
+  messageInputResizeFrame = null;
+  syncComposerEmptyState();
+  // Measure the actual layout width after the send column is in place.
+  // A collapsed widget can be zero pixels wide.
+  const width = input.offsetWidth;
+  if (!width || state.windowMode !== "full") return;
   const style = getComputedStyle(input);
   const lineHeight = Number.parseFloat(style.lineHeight) || 15;
   const padding = (Number.parseFloat(style.paddingTop) || 0) + (Number.parseFloat(style.paddingBottom) || 0);
-  const viewportMaximum = Math.max(COMPOSER_INPUT_MIN_HEIGHT, Math.floor(window.innerHeight * COMPOSER_INPUT_MAX_VIEWPORT_RATIO));
+  const viewportMaximum = Math.min(
+    COMPOSER_INPUT_MAX_HEIGHT,
+    Math.floor(window.innerHeight * COMPOSER_INPUT_MAX_VIEWPORT_RATIO),
+  );
   // Whole lines between the paddings. The cap used to be whole lines including them, so the
   // box held 9.3 lines and the last one showed cut in half at the bottom - scrolling a line at
   // a time never reached the end of a long message.
@@ -364,7 +374,7 @@ function resizeMessageInput({ immediate = false } = {}) {
   }
   const measure = composerMeasureInput;
   for (const key of ["font", "lineHeight", "letterSpacing", "padding", "borderWidth", "borderStyle", "whiteSpace", "wordBreak", "overflowWrap", "tabSize"]) measure.style[key] = style[key];
-  measure.style.width = `${input.getBoundingClientRect().width}px`;
+  measure.style.width = `${width}px`;
   measure.style.overflowY = "hidden";
   measure.value = input.value;
   const snapshot = {
@@ -392,12 +402,10 @@ function resizeMessageInput({ immediate = false } = {}) {
     ? Math.min(maximumHeight, Math.max(COMPOSER_INPUT_MIN_HEIGHT, normalizedContentHeight))
     : COMPOSER_INPUT_MIN_HEIGHT;
   $("#chatForm")?.classList.toggle("composer-multiline", targetHeight > COMPOSER_INPUT_MIN_HEIGHT);
-  syncComposerEmptyState();
   const height = `${targetHeight}px`;
   if (input.style.height !== height) input.style.height = height;
   restoreMessageInputViewport(input, snapshot);
   restoreMessageLayoutSnapshot(messageLayout);
-  messageInputResizeFrame = null;
 }
 
 function resizeCommandMenu() {
@@ -920,15 +928,6 @@ function selectedSessionRow(sessions = state.dashboard?.sessions) {
 function renderActivityMeta(visible = !$("#activityCard").hidden) {
   const session = visible ? selectedSessionRow() : null;
   applySessionTime($("#activityTime"), session);
-  const speed = $("#activitySpeed");
-  if (speed) {
-    const stream = visible ? state.liveStreamsBySession.get(state.selectedSessionId) : null;
-    const rate = stream?.active && stream.rateStarted && stream.lastEventAt - stream.rateStarted >= 1000
-      ? Math.round(stream.rateChars * 1000 / (stream.lastEventAt - stream.rateStarted)) : 0;
-    const label = rate > 0 ? `${rate} ch/s` : "";
-    if (speed.textContent !== label) speed.textContent = label;
-    if (speed.hidden !== !label) speed.hidden = !label;
-  }
   applyBackgroundTaskCount($("#activityBackground"), activeBackgroundTasks(session));
   scheduleSessionTimers();
 }
@@ -1486,7 +1485,11 @@ function applyWindowMode(mode) {
     if (state.currentActivity?.kind === "error") setActivity(null);
   }
   animateModeEnter(previousMode);
-  if (mode === "full") { restoreTranscriptAfterModeChange(); queueWindowSurfaceSettle(); }
+  if (mode === "full") {
+    resizeMessageInput({ immediate: true });
+    restoreTranscriptAfterModeChange();
+    queueWindowSurfaceSettle();
+  }
   syncCompactStatus();
   // syncCompactStatus only republishes when its own signature changed, and entering avatar
   // mode usually changes nothing it tracks — so the measurement has to be forced here, or
@@ -7046,12 +7049,6 @@ async function handleLiveEvent(payload) {
 
   if (event.type === "assistant/chunk") {
     const chunk = event.data?.chunk || {};
-    if ((chunk.type === "reasoning-delta" || chunk.type === "text-delta") && chunk.text) {
-      if (!stream.rateStarted) {
-        stream.rateStarted = stream.lastEventAt;
-        stream.rateChars = 0;
-      } else stream.rateChars += Array.from(chunk.text).length;
-    }
     if (chunk.type === "reasoning-delta" && chunk.text) {
       stream.reasoning = `${stream.reasoning || ""}${chunk.text}`.slice(-1200);
       const activity = { active: true, kind: "thinking", label: "Thinking", text: compactRecentText(stream.reasoning, 110) };
@@ -7073,7 +7070,6 @@ async function handleLiveEvent(payload) {
   }
 
   if (["tool/call", "tool/code-dispatch-start"].includes(event.type)) {
-    stream.rateStarted = null;
     const activity = { active: true, kind: "tool", label: "Using tool", text: event.data?.name || "tool" };
     stream.text = "";
     stream.reasoning = "";
@@ -7109,7 +7105,6 @@ async function handleLiveEvent(payload) {
   // turn whose chunks arrived over assistant-stream left the transcript stale
   // until the next dashboard poll noticed.
   if (event.type === "assistant/message") {
-    stream.rateStarted = null;
     if (sessionId === state.selectedSessionId) await refreshHistoryAfterLiveMessage(sessionId);
     announceAssistantMessage(sessionId, event.data?.message);
     return;
@@ -9215,6 +9210,14 @@ window.addEventListener("pointermove", event => { if (!event.buttons) transcript
 // of the conversation keeps following it - re-anchored after layout and before paint, so
 // there is no frame in which the last line is cut off.
 if (typeof ResizeObserver === "function") {
+  let composerWidth = 0;
+  new ResizeObserver(([entry]) => {
+    const width = entry.borderBoxSize[0].inlineSize;
+    if (width === composerWidth) return;
+    composerWidth = width;
+    if (width > 0) resizeMessageInput();
+  }).observe($("#messageInput"), { box: "border-box" });
+
   new ResizeObserver(() => {
     const root = $("#messages");
     scheduleMessageMarksUpdate();

@@ -253,9 +253,8 @@
 .bubble.assistant:has(> .bubble-actions):not(:last-child) { margin-bottom:20px; }
 .bubble.assistant:hover > .bubble-actions, .bubble.assistant:focus-within > .bubble-actions, .bubble.assistant.actions-visible > .bubble-actions { opacity:1; }
 .bubble.assistant > .bubble-actions .bubble-action { width:22px; height:22px; }
-.response-speed, #activitySpeed { font-size:11px; font-weight:550; font-variant-numeric:tabular-nums; white-space:nowrap; color:var(--mint); }
+.response-speed { font-size:11px; font-weight:550; font-variant-numeric:tabular-nums; white-space:nowrap; color:var(--mint); }
 .response-speed { margin-left:4px; cursor:help; user-select:none; }
-#activitySpeed[hidden] { display:none; }
 /* The model menu's preset row: the same quiet button as "Choose model", naming the preset. */
 .reasoning-preset-choice { display:flex; align-items:center; justify-content:center; gap:6px; margin-top:2px; }
 .reasoning-preset-choice[hidden] { display:none; }

@@ -44,19 +44,23 @@ app.whenReady().then(async () => {
     state.modelLoadState = "ready";
     state.showThinking = true;
     renderModels(); renderContext(); renderMessages(${JSON.stringify(messages)});
-    const stream = { active: true, rateStarted: 1000, lastEventAt: 3000, rateChars: 248 };
-    state.liveStreamsBySession.set(session.sessionId, stream);
-    setActivity({ active: true, kind: "writing", label: "Writing", text: "" });
+    session.running = true;
+    session.runningSince = Date.now() - 150000;
+    session.subagents = Array.from({ length: 2 }, () => ({ kind: "child", activity: "running" }));
+    setActivity({ active: true, kind: "thinking", label: "Thinking", text: "Planning next steps" });
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const rate = document.querySelector(".response-speed");
     const badge = document.querySelector("#sessionSpend");
-    const live = document.querySelector("#activitySpeed");
+    const live = document.querySelector(".activity-meta");
     const observer = new MutationObserver(() => {});
     observer.observe(live, { attributes: true, childList: true, characterData: true, subtree: true });
     for (let n = 0; n < 8; n++) renderActivityMeta(true);
     const mutations = observer.takeRecords().length;
     observer.disconnect();
-    return { rate: rate?.textContent, first: rate?.title, speed: live.textContent, amount: badge.textContent,
+    return { rate: rate?.textContent, first: rate?.title, amount: badge.textContent,
+      speedRemoved: !document.querySelector("#activitySpeed") && !live.textContent.includes("ch/s"),
+      elapsed: document.querySelector("#activityTime").textContent,
+      tasks: document.querySelector("#activityBackground b").textContent,
       mutations,
       visible: [rate, badge, live].every(el => el?.offsetWidth && el.offsetHeight && el.getBoundingClientRect().right <= innerWidth),
       stats: sessionStatsCard().textContent };
@@ -64,7 +68,9 @@ app.whenReady().then(async () => {
   console.log(report);
   assert.equal(report.rate, "80.0 tok/s");
   assert.match(report.first, /first block after 1\.00 s/);
-  assert.equal(report.speed, "124 ch/s");
+  assert.ok(report.speedRemoved);
+  assert.match(report.elapsed, /^2m/);
+  assert.equal(report.tasks, "2");
   assert.equal(report.mutations, 0);
   assert.equal(report.amount, "~$3.00");
   assert.match(report.stats, /80\.0 tok\/s/);

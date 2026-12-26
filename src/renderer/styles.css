@@ -949,7 +949,7 @@ body[data-chat-state="tool"] .widget-shell::after { animation:chat-glow-breathe 
 .composer-stop { display:none; border-color:rgba(255,115,143,.18); background:rgba(255,115,143,.12); color:#ffa3b5; }
 .composer-stop:hover { background:rgba(255,115,143,.2); color:#fff; }
 .composer.has-running .composer-stop { display:grid; }
-.composer textarea { width:100%; min-width:0; min-height:34px; height:34px; max-height:var(--composer-input-max-height,33vh); align-self:center; resize:none; overflow-y:hidden; border:0; outline:0; padding:7px 6px; background:transparent; color:var(--text); font-size:14px; line-height:20px; transition:height var(--dur-2) var(--ease-out); }
+.composer textarea { width:100%; min-width:0; overflow-x:hidden; overflow-wrap:anywhere; min-height:34px; height:34px; max-height:var(--composer-input-max-height,33vh); align-self:center; resize:none; overflow-y:hidden; border:0; outline:0; padding:7px 6px; background:transparent; color:var(--text); font-size:14px; line-height:20px; transition:height var(--dur-2) var(--ease-out); }
 .composer textarea.is-scrollable { overflow-y:auto; overscroll-behavior:contain; }
 /* A line scrolled into a padding fades there instead of showing cut in half. */
 .composer textarea.is-scrollable { -webkit-mask-image:linear-gradient(transparent, #000 7px, #000 calc(100% - 7px), transparent); mask-image:linear-gradient(transparent, #000 7px, #000 calc(100% - 7px), transparent); }
