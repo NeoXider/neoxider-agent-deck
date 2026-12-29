@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.4] - 2026-12-29
+
+- Target DeepSeek Harness 0.4.0-rc.1 for fallback launches and compatibility checks. The acceptance test verifies that automatic compaction produces a checkpoint and that the conversation continues after manual compaction.
+- Resize the composer to fit the draft up to its height limit. A single line stays compact after folding and reopening the widget.
+- Remove the live characters-per-second counter from the thinking strip.
+
 ## [1.4.3] - 2026-12-20
 
 - Restore the conversation on startup even if a live stream connects before the first history read. Retry a transient empty snapshot and keep the loading indicator visible until the initial conversation arrives.
