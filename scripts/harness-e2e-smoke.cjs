@@ -71,8 +71,10 @@ async function main() {
   const probe = http.createServer();
   const harnessPort = await listen(probe);
   await new Promise(resolve => probe.close(resolve));
+  // DSH 0.4 reserves 32K tokens for the summary by default. Give the fixture
+  // another 32K for the prompt and conversation so pressure triggers before overflow.
   const overlay = path.join(home, "smoke.patch.yml");
-  fs.writeFileSync(overlay, `- id: llm-pi-ai\n  config:\n    providers:\n      openai:\n        api: openai-completions\n        baseURL: http://127.0.0.1:${mockPort}/v1\n        apiKeyEnv: DECK_SMOKE_KEY\n        models:\n          - id: smoke\n            name: Acceptance model\n            contextWindow: 32768\n            maxTokens: 1024\n            input: [text, image]\n- id: agent-default-model\n  config:\n    provider: openai\n    model: smoke\n- id: session-title-llm\n  disabled: true\n`);
+  fs.writeFileSync(overlay, `- id: llm-pi-ai\n  config:\n    providers:\n      openai:\n        api: openai-completions\n        baseURL: http://127.0.0.1:${mockPort}/v1\n        apiKeyEnv: DECK_SMOKE_KEY\n        models:\n          - id: smoke\n            name: Acceptance model\n            contextWindow: 65536\n            maxTokens: 1024\n            input: [text, image]\n- id: agent-default-model\n  config:\n    provider: openai\n    model: smoke\n- id: session-title-llm\n  disabled: true\n`);
   let launchUrl = "", output = "";
   const child = spawn(process.execPath, [entry, "web", "--patch", overlay, "--no-open", "--port", String(harnessPort)], {
     cwd: home, env: { ...process.env, DSH_HOME: home, DECK_SMOKE_KEY: "test-only" }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
@@ -163,6 +165,7 @@ async function main() {
         if (firstCompactedRound !== null && round >= firstCompactedRound + 3) break;
       }
       assert.ok(compactionEvents.includes("compaction/start"), "automatic compaction ran before the context filled");
+      assert.ok(compactionEvents.includes("compaction/summary"), "automatic compaction produced a checkpoint");
       assert.ok(compactionEvents.includes("compaction/end"), "automatic compaction completed");
       const compact = await api.executeCommand(sessionId, "/compact");
       assert.equal(compact.result.kind, "success", `manual compaction remains usable: ${JSON.stringify(compact.result)}`);
